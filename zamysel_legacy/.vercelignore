@@ -1,0 +1,15 @@
+.git/
+.local/
+.env
+.env.*
+!.env.example
+.vercel/
+node_modules/
+dist/
+work/
+attachments/
+library-files/
+scratch/
+shared/
+coverage/
+*.log

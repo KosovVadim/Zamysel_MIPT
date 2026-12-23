@@ -1,0 +1,5 @@
+project_id = "zamysel"
+
+[functions.zamysel-files]
+# Custom per-participant opaque bearer tokens, validated against DB on every request.
+verify_jwt = false
