@@ -1,0 +1,180 @@
+// Весь путь через настоящий HTTP: вход, приглашение, OAuth, MCP-клиент, веб, история, sync второго клиента.
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { serve } from '@hono/node-server';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { createApp } from '../src/app.ts';
+import { endpoints, errorBody, manifest, mutationResults, objectDto, openapi, queryResponse, syncResponse, type Endpoint } from '../src/contract.ts';
+import { migrate, openDatabase } from '../src/db.ts';
+import { testDatabase } from './helpers.ts';
+
+let app: Awaited<ReturnType<typeof createApp>>, origin: string, stop: () => Promise<void>;
+const logs: Record<string, unknown>[] = [];
+before(async () => {
+  const { url, drop } = await testDatabase(), dir = await mkdtemp(join(tmpdir(), 'zamysel-')), db = await openDatabase({ url });
+  await migrate(db);
+  const server: any = serve({ fetch: (r: Request, env: any) => app.fetch(r, env), port: 0, hostname: '127.0.0.1' });
+  await new Promise(done => server.listening ? done(null) : server.once('listening', done));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  app = await createApp({ db, publicUrl: origin, secret: 'k', filesDir: dir, embedder: null, log: e => logs.push(e) });
+  stop = async () => { server.closeAllConnections(); await new Promise(d => server.close(d)); await app.files.stop(); await db.close(); await drop(); await rm(dir, { recursive: true, force: true }); };
+});
+after(() => stop());
+
+/** Клиент фронта: каждый ответ сверяется со схемой контракта, как это делает контрактный тест. */
+function browser() {
+  let cookie = '';
+  const raw = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => fetch(`${origin}${path}`, { method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(method === 'GET' ? {} : { Origin: origin }), cookie, ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { raw, get cookie() { return cookie; }, async call(method: string, path: string, body?: unknown): Promise<any> {
+    const r = await raw(method, `/api/v1${path}`, body), data = await r.json();
+    const set = r.headers.get('set-cookie'); if (set) { assert.match(set, /HttpOnly; SameSite=Strict/); cookie = set.split(';')[0]; }
+    if (!r.ok) { errorBody.parse(data.error); throw Object.assign(new Error(data.error.message), { status: r.status, code: data.error.code, details: data.error.details }); }
+    const plain = path.split('?')[0], found = (Object.entries(endpoints) as [string, Endpoint][]).find(([k]) => k.split(' ')[0] === method && new RegExp(`^${k.split(' ')[1].replace(/\{\w+\}/g, '[^/]+')}$`).test(plain));
+    found![1].response.parse(data);
+    return data;
+  } };
+}
+const pkce = () => { const verifier = randomBytes(32).toString('base64url'); return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }; };
+async function oauth(who: ReturnType<typeof browser>, name = 'Клиент') {
+  const redirect_uri = 'http://127.0.0.1:9/callback', { verifier, challenge } = pkce();
+  const client = await (await fetch(`${origin}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: name, redirect_uris: [redirect_uri] }) })).json();
+  const q = new URLSearchParams({ client_id: client.client_id, redirect_uri, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 's', resource: `${origin}/mcp` });
+  const go = await fetch(`${origin}/oauth/authorize?${q}`, { redirect: 'manual' }), id = new URL(go.headers.get('location')!).searchParams.get('oauth_request')!;
+  assert.equal((await (await who.raw('GET', `/oauth/consent?id=${id}`)).json()).client, name);
+  const back = new URL((await (await who.raw('POST', '/oauth/consent', { id, approve: true })).json()).redirect);
+  assert.equal(back.searchParams.get('state'), 's');
+  const token = (body: Record<string, string>) => fetch(`${origin}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: client.client_id, ...body }) });
+  const grant = { grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri, code_verifier: verifier };
+  return { token, grant, tokens: async () => (await token(grant)).json() };
+}
+async function agent(access: string) {
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${access}` } } }));
+  return { client, call: async (name: string, args: Record<string, unknown>): Promise<any> => {
+    const r: any = await client.callTool({ name, arguments: args });
+    const text = r.content.map((c: any) => c.text).join('');
+    assert.ok(!text.includes('{"'), 'JSON не дублируется в тексте');
+    if (r.isError) throw Object.assign(new Error(text), r.structuredContent.error);
+    return r.structuredContent;
+  } };
+}
+
+test('A07 и A14: приглашение, задача от агента, статус из веба, дельта и история', async () => {
+  const anna = browser(), boris = browser();
+  await app.access.createUser({ login: 'anna', name: 'Анна', password: 'длинный-пароль-1' });
+  await assert.rejects(anna.call('POST', '/auth/login', { login: 'anna', password: 'неверный' }), { status: 401 });
+  await anna.call('POST', '/auth/login', { login: 'Anna', password: 'длинный-пароль-1' });
+  const project = await anna.call('POST', '/projects', { name: 'ОСП', preset: 'osp', requestId: 'p' }), P = `/projects/${project.id}`;
+  const invite = await anna.call('POST', `${P}/invites`, { requestId: 'i' }), token = new URL(invite.url).hash.slice(8);
+  assert.equal((await boris.call('POST', '/invites/preview', { token })).invitedBy, 'Анна');
+  await assert.rejects(boris.call('POST', '/auth/register', { token: 'чужой', name: 'Б', login: 'boris', password: 'длинный-пароль-2' }), { status: 410 });
+  await boris.call('POST', '/auth/register', { token, name: 'Борис', login: 'boris', password: 'длинный-пароль-2' });
+  assert.equal((await boris.call('GET', '/projects')).items.length, 0, 'до подтверждения доступа нет');
+  await boris.call('POST', '/invites/accept', { token });
+
+  const [a, b] = await Promise.all([anna, boris].map(async w => agent((await (await oauth(w)).tokens()).access_token)));
+  const second = await agent((await (await oauth(boris, 'Второй клиент')).tokens()).access_token);
+  assert.equal((await a.call('members', { op: 'list', projectId: project.id })).items.length, 2, 'второй клиент не создаёт участника');
+  assert.equal((await second.call('projects', { op: 'manifest', projectId: project.id })).selfMemberId, (await b.call('projects', { op: 'manifest', projectId: project.id })).selfMemberId);
+  assert.deepEqual((await a.client.listTools()).tools.map(t => t.name).sort(), ['files', 'members', 'mutate', 'projects', 'query', 'sync']);
+
+  const m = manifest.parse(await b.call('projects', { op: 'manifest', projectId: project.id }));
+  assert.ok(!JSON.stringify(m).includes('Опиши запрос команды') && JSON.stringify(m).length < 6000, 'manifest не выгружает тексты');
+  const borisId = m.selfMemberId, mine = { types: ['task'], assigneeId: borisId };
+  const { syncCursor } = queryResponse.parse(await b.call('query', { mode: 'list', projectId: project.id, filters: mine }));
+  const made = mutationResults.parse(await a.call('mutate', { projectId: project.id, operations: [{ requestId: '1', op: 'create', object: { type: 'task', title: 'Договориться о встрече', fields: { assigneeId: borisId } } }] }));
+  const r = made.results[0]; assert.ok(r.ok);
+  const got = syncResponse.parse(await b.call('sync', { projectId: project.id, cursor: syncCursor, filters: mine }));
+  assert.deepEqual(got.changes.map(c => [c.kind, c.objectId]), [['created', r.objectId]]);
+
+  for (const view of ['tasks', 'kanban']) assert.equal((await boris.call('POST', '/query', { mode: 'list', projectId: project.id, view })).items[0].id, r.objectId);
+  await boris.call('POST', `${P}/mutations`, { operations: [{ requestId: '2', op: 'patch', objectId: r.objectId, baseVersion: 1, patch: { fields: { status: 'doing' } } }] });
+  const seen = objectDto.parse(await a.call('query', { mode: 'get', projectId: project.id, id: r.objectId }));
+  assert.deepEqual([seen.fields.status, seen.version], ['doing', 2]);
+  const history = await anna.call('GET', `${P}/activity?objectId=${r.objectId}`);
+  assert.deepEqual(history.items.map((i: any) => [i.actor.displayName, i.channel]), [['Борис', 'web'], ['Анна', 'mcp']]);
+  // Недоступный источник: агент видит дату последней успешной проверки, а не дату сбоя.
+  const { results: [prog] } = await a.call('mutate', { projectId: project.id, operations: [{ requestId: '3', op: 'create', object: { type: 'program', title: 'Программа', fields: {}, sources: [{ source: 'Каталог', externalId: '1', fetchedAt: '2026-12-01T00:00:00Z' }] } }] });
+  await a.call('mutate', { projectId: project.id, operations: [{ requestId: '4', op: 'source_check', objectId: prog.objectId, source: 'Каталог', ok: false, reason: 'нет связи' }] });
+  const stale: any = await a.client.callTool({ name: 'query', arguments: { mode: 'get', projectId: project.id, id: prog.objectId } });
+  assert.match(stale.content[0].text, /«Каталог» сейчас недоступен; последняя успешная проверка: 2026-12-01/);
+  await assert.rejects(a.call('query', { mode: 'get', projectId: project.id }), { code: 'VALIDATION' });
+  await assert.rejects(b.call('members', { op: 'invite', projectId: project.id, requestId: 'z' }), { code: 'FORBIDDEN' });
+
+  // A11: отзыв действует на открытый веб, активный MCP и временную ссылку одновременно.
+  const up = await b.call('files', { op: 'prepare', projectId: project.id, name: 'a.txt', mime: 'text/plain', size: 6, requestId: 'f' });
+  assert.equal((await fetch(up.url, { method: 'PUT', body: 'привет'.slice(0, 3) })).status, 200);
+  const f = await b.call('files', { op: 'complete', projectId: project.id, uploadId: up.uploadId, requestId: 'g' }); await app.files.idle();
+  const file = await boris.call('GET', `${P}/files/${f.fileId}?download=1`);
+  assert.equal(file.text, 'при'); assert.equal(await (await fetch(file.downloadUrl)).text(), 'при');
+  await anna.call('DELETE', `${P}/members/${borisId}`);
+  await assert.rejects(b.call('sync', { projectId: project.id, cursor: got.nextCursor, filters: mine }), { code: 'NOT_FOUND' });
+  await assert.rejects(boris.call('GET', `${P}/manifest`), { status: 404 });
+  assert.equal((await fetch(file.downloadUrl)).status, 410);
+  assert.equal((await boris.call('GET', '/projects')).items.length, 0);
+  await Promise.all([a, b, second].map(x => x.client.close()));
+});
+
+test('OAuth: повтор кода и refresh отзывает подключение, отключение действует сразу', async () => {
+  const w = browser(); await app.access.createUser({ login: 'olga', name: 'Ольга', password: 'длинный-пароль-3' }); await w.call('POST', '/auth/login', { login: 'olga', password: 'длинный-пароль-3' });
+  const mcp = (t: string) => fetch(`${origin}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
+  const no = await mcp('zam_x'); assert.equal(no.status, 401); assert.match(no.headers.get('www-authenticate')!, /oauth-protected-resource\/mcp/);
+  const o = await oauth(w), first = await o.tokens();
+  assert.equal((await mcp(first.access_token)).status, 200);
+  const abort = new AbortController(), version = '2026-07-28', stream = await fetch(`${origin}/mcp`, { method: 'POST', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]), headers: { Authorization: `Bearer ${first.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'Mcp-Protocol-Version': version, 'Mcp-Method': 'subscriptions/listen' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true }, _meta: { 'io.modelcontextprotocol/protocolVersion': version, 'io.modelcontextprotocol/clientInfo': { name: 'x', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }) });
+  assert.equal(stream.status, 200); assert.ok((await stream.body!.getReader().read()).value!.length, 'подписка отвечает сразу, а не копится в буфере'); abort.abort();
+  const next = await (await o.token({ grant_type: 'refresh_token', refresh_token: first.refresh_token })).json();
+  assert.equal((await mcp(next.access_token)).status, 200);
+  assert.equal((await o.token({ grant_type: 'refresh_token', refresh_token: first.refresh_token })).status, 400);
+  assert.equal((await mcp(next.access_token)).status, 401, 'повтор refresh отозвал всё подключение');
+  const p = await oauth(w), t = await p.tokens(); assert.equal((await p.token(p.grant)).status, 400); assert.equal((await mcp(t.access_token)).status, 401, 'повтор кода тоже');
+  const q = await oauth(w), live = await q.tokens(), me = await w.call('GET', '/me'); assert.equal(me.connections.length, 1);
+  await w.call('DELETE', `/me/connections/${me.connections[0].id}`); assert.equal((await mcp(live.access_token)).status, 401);
+  for (const uri of ['http://evil.example/cb', 'javascript:alert(1)', 'https://a@b.example/']) assert.equal((await fetch(`${origin}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ redirect_uris: [uri] }) })).status, 400, uri);
+});
+
+test('HTTP: чужой origin, размер, неизвестные поля, лимиты и журнал без секретов', async () => {
+  const w = browser(); await app.access.createUser({ login: 'petr', name: 'Пётр', password: 'длинный-пароль-4' }); await w.call('POST', '/auth/login', { login: 'petr', password: 'длинный-пароль-4' });
+  assert.equal((await w.raw('POST', '/api/v1/projects', { name: 'x', requestId: '1' }, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await browser().raw('GET', '/api/v1/me')).status, 401);
+  await assert.rejects(w.call('POST', '/projects', { name: 'x', requestId: '1', admin: true }), { status: 422 });
+  assert.equal((await w.raw('POST', '/api/v1/query', { mode: 'search', text: 'a'.repeat(1_100_000) })).status, 413);
+  await assert.rejects(w.call('POST', '/query', { mode: 'list', projectId: 'нет-такого' }), { status: 404 });
+  const project = await w.call('POST', '/projects', { name: 'Личный', requestId: '2' }), invite = await w.call('POST', `/projects/${project.id}/invites`, { requestId: 'секрет' });
+  assert.equal((await w.call('GET', `/projects/${project.id}/manifest`)).types.length, 4);
+  await w.call('POST', '/query', { mode: 'search', text: 'тайный запрос' });
+  let last = 0; for (let i = 0; i < 12; i++) last = (await w.raw('POST', '/api/v1/auth/login', { login: 'petr', password: 'x' })).status; assert.equal(last, 429);
+  const journal = JSON.stringify(logs); for (const s of ['тайный запрос', 'длинный-пароль', new URL(invite.url).hash.slice(8), 'zam_']) assert.ok(!journal.includes(s), `в журнале не должно быть «${s}»`);
+  assert.ok(logs.filter(e => e.op === 'POST /query' && e.status === 200).every(e => typeof e.ms === 'number' && typeof e.bytes === 'number' && e.traceId));
+  assert.equal((await fetch(`${origin}/%2e%2e/package.json`)).status, 404);
+  const { queue, ...ready } = await (await fetch(`${origin}/ready`)).json(); assert.deepEqual(ready, { database: true, storage: true, search: 'words' }); assert.equal(queue.failed, 0);
+});
+
+test('лимит входа считается по адресу, длинный курсор и неверный адрес обрабатываются', async () => {
+  await app.access.createUser({ login: 'gleb', name: 'Глеб', password: 'длинный-пароль-5' });
+  const from = (ip: string, path: string, body: unknown, headers = {}) => app.fetch(new Request(`${origin}/api/v1${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, ...headers }, body: JSON.stringify(body) }), { incoming: { socket: { remoteAddress: ip } } });
+  const login = (ip: string, password = 'длинный-пароль-5', headers = {}) => from(ip, '/auth/login', { login: 'gleb', password }, headers).then(r => r.status);
+  for (let i = 0; i < 301; i++) await from('10.0.0.1', '/invites/preview', { token: 'x'.repeat(43) });
+  for (let i = 0; i < 11; i++) await login('2001:db8:1:2::1', 'x');
+  assert.deepEqual([await login('10.0.0.1'), await login('10.0.0.2'), await login('2001:db8:1:2:ffff::9'), await login('2001:db8:1:3::1')], [429, 200, 429, 200]);
+  assert.equal(await login('10.0.0.1', undefined, { 'X-Forwarded-For': '10.0.0.7' }), 429, 'без прокси заголовку не верим');
+  const behind = await createApp({ db: app.db, publicUrl: origin, secret: 'k', filesDir: tmpdir(), embedder: null, proxied: true });
+  const via = (chain: string) => behind.fetch(new Request(`${origin}/api/v1/invites/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'X-Forwarded-For': chain }, body: JSON.stringify({ token: 'x'.repeat(43) }) })).then(r => r.status);
+  for (let i = 0; i < 300; i++) await via('9.9.9.9');
+  assert.deepEqual([await via('1.1.1.1, 9.9.9.9'), await via('9.9.9.9, 9.9.9.8')], [429, 410], 'за прокси считается адрес, который дописал он сам');
+  const w = browser(); await w.call('POST', '/auth/login', { login: 'gleb', password: 'длинный-пароль-5' });
+  const p = await w.call('POST', '/projects', { name: 'Длинный', preset: 'osp', requestId: '1' }), mode = { mode: 'list', projectId: p.id, view: 'startups', limit: 1 };
+  await w.call('POST', `/projects/${p.id}/mutations`, { operations: [1, 2].map(i => ({ requestId: `${i}`, op: 'create', object: { type: 'startup', title: 'Ж'.repeat(299) + i } })) });
+  const first = await w.call('POST', '/query', mode); assert.equal((await w.call('POST', '/query', { ...mode, cursor: first.nextCursor })).items.length, 1);
+  assert.equal((await w.raw('GET', `/api/v1/projects/%E0%A4%A/manifest`)).status, 404);
+  await assert.rejects(w.call('GET', `/projects/${p.id}/activity?cursor=${Buffer.from('99999999999').toString('base64url')}`), { status: 422 });
+});
+
+test('docs/openapi.json совпадает с контрактом', async () => {
+  assert.deepEqual(JSON.parse(await readFile('docs/openapi.json', 'utf8')), JSON.parse(JSON.stringify(openapi())), 'выполните npm run openapi');
+});

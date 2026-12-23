@@ -1,0 +1,188 @@
+// Интерфейс в настоящем Chromium на 360 и 430 px: навигация, слои, конфликт, отзыв доступа, запоздалые ответы.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { serve } from '@hono/node-server';
+import { chromium, webkit, type Browser, type Page } from 'playwright';
+import { PEOPLE, seedDemo } from '../demo/seed.ts';
+import { createApp } from '../src/app.ts';
+import { operation } from '../src/contract.ts';
+import { migrate, openDatabase } from '../src/db.ts';
+import { localEmbedder } from '../src/embeddings.ts';
+
+type World = { app: Awaited<ReturnType<typeof createApp>>; origin: string; demo: Awaited<ReturnType<typeof seedDemo>>; passwords: Record<string, string>; stop: () => Promise<void> };
+let browser: Browser;
+let pointer = true;
+before(async () => {
+  browser = await (process.env.UI_BROWSER === 'webkit' ? webkit : chromium).launch();
+  // Некоторые сборки WebKit на новых macOS не принимают мышь даже на пустой странице. Тогда нажимаем программно и говорим об этом.
+  const page = await browser.newPage(); await page.setContent('<button>проба</button>');
+  pointer = await page.click('button', { timeout: 1500 }).then(() => true, () => false); await page.close();
+  if (!pointer) console.log('# сборка браузера не принимает указатель: нажатия программные');
+});
+after(() => browser.close());
+
+/** Отдельный сервер и база на каждый тест, поэтому тесты идут одновременно и не мешают друг другу. */
+async function world(): Promise<World> {
+  let app: World['app'];
+  const dir = await mkdtemp(join(tmpdir(), 'zamysel-ui-')), db = await openDatabase({ url: undefined }); await migrate(db);
+  const server: any = serve({ fetch: (r: Request) => app.fetch(r), port: 0, hostname: '127.0.0.1' });
+  await new Promise(done => server.listening ? done(null) : server.once('listening', done));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  app = await createApp({ db, publicUrl: origin, secret: 'k', filesDir: join(dir, 'files'), embedder: await localEmbedder('.models').catch(() => null) });
+  const demo = await seedDemo(app, dir), passwords = JSON.parse(await readFile(demo.accountsFile, 'utf8'));
+  return { app, origin, demo, passwords, stop: async () => { server.closeAllConnections(); await new Promise(d => server.close(d)); await app.files.stop(); await db.close(); await rm(dir, { recursive: true, force: true }); } };
+}
+async function phone(w: World, who: keyof typeof PEOPLE | null, width = 360, height = 740) {
+  const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true, locale: 'ru-RU', baseURL: w.origin }), page = await context.newPage(), errors: string[] = [];
+  page.setDefaultTimeout(8000);
+  if (!pointer) page.click = async selector => { const target = page.locator(selector).first(); await target.waitFor(); await target.evaluate(e => (e as HTMLElement).click()); };
+  page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  if (who) { await page.goto('/'); await page.fill('[name=login]', PEOPLE[who].login); await page.fill('[name=password]', w.passwords[PEOPLE[who].login]); await page.click('button:has-text("Войти")'); await page.waitForSelector('.tile'); }
+  return { page, errors, context };
+}
+const openProject = async (page: Page, name = 'ОСП МФТИ') => { await page.click(`.tile:has-text("${name}")`); await page.waitForSelector('.toolbar'); };
+const view = async (page: Page, name: string) => { await page.click('.view-title'); await page.click(`.menu button:has-text("${name}")`); await page.waitForFunction(n => document.querySelector('.view-title h1')?.textContent === n && !document.querySelector('.middle > .scroll .skeleton'), name); };
+const change = (w: World, who: 'anna' | 'boris', op: object) => w.app.graph.mutate(w.demo.ctx[who], w.demo.projectId, [operation.parse({ requestId: randomUUID(), ...op })], 't');
+const task = async (w: World, title: string) => (await w.app.graph.list(w.demo.ctx.anna, { mode: 'list', projectId: w.demo.projectId, filters: { types: ['task'] } })).items.find(i => i.title.includes(title))!;
+const back = async (page: Page) => { await page.goBack(); await page.waitForTimeout(220); };
+/** Кнопки и ссылки не меньше 44 px, ничего не шире экрана. */
+async function sound(page: Page, where: string) {
+  const bad = await page.evaluate(() => {
+    const live = (e: Element) => !e.closest('[inert]') && e.getClientRects().length > 0, name = (e: Element) => (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 40);
+    const targets = [...document.querySelectorAll('button, a.row, a.tile, select, input:not([type=checkbox])')].filter(live);
+    return { small: targets.filter(e => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 43.5; }).map(name), nameless: targets.filter(e => e.tagName === 'BUTTON' && !name(e)).length,
+      wide: [...document.querySelectorAll('.screen, .column, .sheet, .row, .bar')].filter(live).filter(e => !e.closest('.board') && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.className) };
+  });
+  assert.deepEqual(bad, { small: [], nameless: 0, wide: [] }, where);
+}
+
+describe('интерфейс', { concurrency: 4 }, () => {
+  for (const width of [360, 430]) test(`A12: навигация и слои, ${width} px`, async () => {
+    const w = await world();
+    try {
+      const { page, errors } = await phone(w, 'anna', width, width === 360 ? 740 : 932);
+      const nav = await page.$$eval('.nav > *', els => els.map(e => [e.tagName, e.textContent])); assert.deepEqual(nav, [['BUTTON', 'Проекты'], ['SPAN', ''], ['BUTTON', 'Настройки']]);
+      const [a, b] = await page.$$eval('.tile', els => els.slice(0, 2).map(e => { const r = e.getBoundingClientRect(); return { y: r.y, ratio: r.width / r.height }; })); assert.equal(a.y, b.y, 'две плитки в ряд'); assert.ok(Math.abs(a.ratio - 1) < 0.02, 'плитка квадратная');
+      await sound(page, 'проекты');
+      await page.click('.nav button:has-text("Настройки")'); await page.waitForSelector('.settings'); await sound(page, 'настройки'); await page.click('.nav button:has-text("Проекты")');
+
+      await page.click('[aria-label="Поиск по всем проектам"]'); await page.fill('.bar input', 'первые покупатели'); await page.waitForSelector('main .row');
+      assert.match(await page.textContent('main .row .meta') ?? '', /ОСП МФТИ/); await sound(page, 'общий поиск');
+      await page.click('main .row'); await page.waitForSelector('.card h1'); await back(page); assert.equal(await page.inputValue('.bar input'), 'первые покупатели', 'возврат в результаты'); await back(page);
+
+      await openProject(page);
+      assert.equal(await page.textContent('.view-title h1'), 'Вики', 'первый вход — вики');
+      assert.ok(await page.$eval('.nav', e => !!e.closest('[inert]')), 'общая навигация закрыта');
+      assert.ok(await page.$eval('.ask', e => innerHeight - e.getBoundingClientRect().bottom < 2), 'поиск внизу');
+      assert.equal(await page.$$eval('.people button', els => els.at(-1)!.getAttribute('aria-label')), 'Пригласить участника');
+      await sound(page, 'вики');
+      await view(page, 'Канбан'); assert.deepEqual(await page.$$eval('.board h2', els => els.map(e => e.textContent!.replace(/\d+$/, ''))), ['К работе', 'В работе', 'Есть препятствие', 'Готово']); await sound(page, 'канбан');
+
+      // Поиск поверх канбана ищет по всему проекту, а возврат сохраняет место.
+      await page.$eval('.board', e => { e.scrollLeft = 300; }); const shelf = await page.$eval('.board', e => e.scrollLeft); assert.ok(shelf > 0);
+      await page.fill('.ask input', 'Кто поможет найти первых покупателей?'); await page.waitForSelector('.found .row'); assert.match(await page.textContent('.found') ?? '', /Мария Орлова/); await sound(page, 'поиск');
+      await page.click('.found .row:has-text("Мария Орлова")'); await page.waitForSelector('.card h1'); await sound(page, 'карточка'); await back(page); assert.ok(await page.isVisible('.found .row'), 'сначала закрылась карточка');
+      await page.click('[aria-label="Очистить поиск"]'); await page.waitForSelector('.found', { state: 'hidden' }); assert.equal(await page.$eval('.board', e => e.scrollLeft), shelf); assert.equal(await page.inputValue('.ask input'), '');
+
+      await page.click('[aria-label="История проекта"]'); await page.waitForSelector('.log .row'); await page.waitForTimeout(300);
+      assert.ok(await page.$eval('.sheet', e => { const r = e.getBoundingClientRect(); return Math.abs(r.bottom - innerHeight) < 2 && r.top > 0; }), 'история снизу поверх экрана'); await sound(page, 'история');
+      await page.click('.log a.row'); await page.waitForSelector('.card h1'); await back(page); assert.ok(await page.isVisible('.log'), 'назад в историю'); await back(page); assert.equal(await page.$('.log'), null); assert.ok(await page.isVisible('.board'));
+      await page.click('.board .row'); await page.waitForSelector('.choices'); await page.click('[aria-label=Изменить]'); await page.waitForSelector('form.column'); await sound(page, 'форма');
+
+      // Клавиатура: видимая область сжалась, поле осталось на экране.
+      await back(page); await back(page); await page.setViewportSize({ width, height: 380 }); await page.focus('.ask input'); assert.ok(await page.$eval('.ask input', e => e.getBoundingClientRect().bottom <= innerHeight));
+      await page.setViewportSize({ width, height: 740 }); await page.addStyleTag({ url: '/app.css' }); await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; }); await sound(page, 'текст 200%'); await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+
+      await page.reload(); await page.waitForSelector('.board'); assert.equal(await page.textContent('.view-title h1'), 'Канбан', 'последнее представление на устройстве');
+      await page.click('[aria-label="К проектам"]'); await page.waitForFunction(() => !document.querySelector('.nav')!.closest('[inert]')); assert.equal(await page.$('.board'), null);
+      assert.deepEqual(errors, []);
+    } finally { await w.stop(); }
+  });
+
+  test('A07 и A11: статус с телефона, дельта у коллеги, отзыв доступа очищает экран', async () => {
+    const w = await world();
+    try {
+      const boris = await phone(w, 'boris'), anna = await phone(w, 'anna');
+      await openProject(boris.page); assert.equal(await boris.page.$('[aria-label="Пригласить участника"]'), null, 'плюса у участника нет');
+      await openProject(anna.page); await view(anna.page, 'Канбан'); await view(boris.page, 'Задачи');
+      await boris.page.click('.row:has-text("Собрать примеры")'); await boris.page.click('.choice:has-text("В работе")'); await boris.page.waitForSelector('.choice[aria-pressed=true]:has-text("В работе")');
+      await anna.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // возвращение в приложение
+      await anna.page.waitForSelector('.board section[aria-label="В работе"] .row:has-text("Собрать примеры")');
+      await anna.page.click('[aria-label="История проекта"]'); const first = await anna.page.textContent('.log li') ?? ''; assert.match(first, /Борис Климов.*К работе → В работе/); await back(anna.page);
+
+      await anna.page.click('.people button[aria-label^="Борис"]'); await anna.page.click('.sheet .danger'); await anna.page.click('.sheet[aria-label="Отозвать доступ?"] .danger'); await anna.page.waitForFunction(() => document.querySelectorAll('.people button').length === 2);
+      await boris.page.click('.choice:has-text("Готово")'); await boris.page.waitForSelector('.notice:has-text("Проектов пока нет")');
+      assert.ok(!/Собрать примеры|БиоСенсор|Анна Лебедева/.test(await boris.page.textContent('#app') ?? ''), 'данные закрытого проекта убраны');
+      assert.equal((await task(w, 'Собрать примеры')).fields.status, 'doing', 'запись после отзыва не прошла');
+      assert.deepEqual([...anna.errors, ...boris.errors], []);
+    } finally { await w.stop(); }
+  });
+
+  test('A08: конфликт сохраняет ввод и показывает спорное значение; потерянный ответ не создаёт дубль', async () => {
+    const w = await world();
+    try {
+      const { page, errors } = await phone(w, 'anna'), t = await task(w, 'Собрать примеры'); await openProject(page); await view(page, 'Задачи');
+      await page.click('.row:has-text("Собрать примеры")'); await page.click('[aria-label=Изменить]'); await page.fill('form.column [name=description]', 'Мой вариант');
+      await back(page); await page.click('[aria-label=Изменить]'); assert.equal(await page.inputValue('form.column [name=description]'), 'Мой вариант', 'черновик не потерян');
+      await change(w, 'boris', { op: 'patch', objectId: t.id, baseVersion: t.version, patch: { fields: { description: 'Вариант коллеги', dueDate: '2027-03-01' } } });
+      await page.click('button:has-text("Сохранить")'); await page.waitForSelector('.dispute:not([hidden])'); assert.match(await page.textContent('.dispute:not([hidden])') ?? '', /Вариант коллеги/); assert.equal(await page.inputValue('form.column [name=description]'), 'Мой вариант');
+      await sound(page, 'конфликт');
+      await page.click('button:has-text("Сохранить")'); await page.waitForSelector('form.column', { state: 'detached' });
+      const now = (await w.app.graph.get(w.demo.ctx.anna, w.demo.projectId, t.id)).fields; assert.deepEqual([now.description, now.dueDate], ['Мой вариант', '2027-03-01'], 'чужой срок уцелел');
+
+      await back(page); await page.click('.toolbar button'); await page.fill('form.column [name=title]', 'Созвон с лабораторией');
+      await page.evaluate(() => { document.getElementById('toast')!.textContent = ''; }); // уведомление о прошлом, настоящем сохранении
+      let lost = false; await page.route('**/mutations', async r => { if (lost) return r.continue(); lost = true; await r.fetch(); await r.abort(); }); // сервер сохранил, ответ потерян
+      await page.click('button:has-text("Создать")'); await page.waitForSelector('.form .error:has-text("Нет связи")'); assert.doesNotMatch(await page.textContent('#toast') ?? '', /Сохранено/);
+      await page.click('button:has-text("Создать")'); await page.waitForSelector('.card h1:has-text("Созвон с лабораторией")');
+      const all = await w.app.graph.list(w.demo.ctx.anna, { mode: 'list', projectId: w.demo.projectId, filters: { types: ['task'] } }); assert.equal(all.items.filter(i => i.title === 'Созвон с лабораторией').length, 1);
+      assert.deepEqual(errors, []);
+    } finally { await w.stop(); }
+  });
+
+  test('запоздалый ответ, ошибка с повтором, пустой проект и недоверенная разметка', async () => {
+    const w = await world();
+    try {
+      const other = await w.app.createProject(w.demo.ctx.anna, { name: 'Пустой', preset: 'osp', requestId: 'empty' }), { page, errors } = await phone(w, 'anna');
+      let release = () => {}; const gate = new Promise<void>(r => { release = r; });
+      await page.route('**/query', async r => { if (r.request().postDataJSON().projectId === w.demo.projectId) await gate; await r.continue().catch(() => {}); });
+      await page.click('.tile:has-text("ОСП МФТИ")'); await page.waitForSelector('.people button'); await back(page); await openProject(page, 'Пустой'); release(); await page.waitForTimeout(500);
+      assert.ok(await page.isVisible('.notice:has-text("Здесь пока пусто")')); assert.ok(!(await page.textContent('#app') ?? '').includes('Выход к заказчику'), 'ответ прошлого проекта не попал на экран');
+      await page.fill('.ask input', 'что угодно'); await page.waitForSelector('.found .notice:has-text("Ничего не нашлось")'); await page.click('[aria-label="Очистить поиск"]'); await page.unroute('**/query');
+
+      await page.route('**/query', r => r.abort()); await view(page, 'Задачи').catch(() => {}); await page.waitForSelector('.notice:has-text("Не получилось загрузить")'); await page.unroute('**/query'); await page.click('.notice button:has-text("Повторить")'); await page.waitForSelector('.notice:has-text("Здесь пока пусто")');
+
+      const evil = '# Заголовок\n<img src=x onerror="window.pwned=1"> [ссылка](javascript:window.pwned=1) **<script>window.pwned=1</script>** [сайт](https://example.org/a)';
+      const { results: [r] } = await w.app.graph.mutate(w.demo.ctx.anna, other.id, [operation.parse({ requestId: 'x', op: 'create', object: { type: 'note', title: '<b>Проверка</b>', fields: { body: evil } } })], 't'); assert.ok(r.ok);
+      await page.goto(`/#/p/${other.id}/o/${r.objectId}`); await page.waitForSelector('.prose'); // прямая ссылка на объект
+      assert.equal(await page.textContent('.card h1'), '<b>Проверка</b>'); assert.equal(await page.$('.prose img, .prose script'), null); assert.deepEqual(await page.$$eval('.prose a', els => els.map(e => e.getAttribute('href'))), ['https://example.org/a']); assert.equal(await page.evaluate(() => (window as any).pwned), undefined);
+      const ms = await page.evaluate(async path => { const { markdown } = await import(path), t = performance.now(); markdown('['.repeat(190_000)); return performance.now() - t; }, '/ui.js'); assert.ok(ms < 1500, `разметка разбиралась ${Math.round(ms)} мс`);
+      await page.goto(`/#/p/${w.demo.closedProjectId}`); await page.waitForSelector('.tile'); assert.ok(!(await page.textContent('#app') ?? '').includes('Закрыт'), 'чужой проект по ссылке не открывается');
+      assert.deepEqual(errors, []);
+    } finally { await w.stop(); }
+  });
+
+  test('приглашение, регистрация, файл без текста и подключение ассистента', async () => {
+    const w = await world();
+    try {
+      const anna = await phone(w, 'anna'); await openProject(anna.page); await anna.page.click('[aria-label="Пригласить участника"]'); await anna.page.click('button:has-text("Получить ссылку")'); const url = await anna.page.inputValue('[aria-label="Ссылка-приглашение"]'); await sound(anna.page, 'приглашение');
+      const guest = await phone(w, null); await guest.page.goto(url); await guest.page.waitForSelector('[name=name]'); assert.ok(!guest.page.url().includes('invite'), 'секрет убран из адреса'); await sound(guest.page, 'регистрация');
+      const password = randomUUID(); await guest.page.fill('[name=name]', 'Олег Новиков'); await guest.page.fill('[name=login]', 'oleg.test'); await guest.page.fill('[name=password]', password); await guest.page.click('button:has-text("Создать учётную запись")');
+      await guest.page.waitForSelector('.people button:nth-child(3)'); assert.equal(await guest.page.$('[aria-label="Пригласить участника"]'), null);
+      const late = await phone(w, null); await late.page.goto(url); await late.page.waitForSelector('h1:has-text("Приглашение не открылось")');
+
+      await guest.page.click('.toolbar button'); await guest.page.click('.sheet .row:has-text("Файл")'); await guest.page.setInputFiles('input[type=file]', 'tests/fixtures/no-text.pdf'); await guest.page.click('button:has-text("Загрузить")');
+      await guest.page.waitForSelector('.source.stale:has-text("нет текстового слоя")'); const [download] = await Promise.all([guest.page.waitForEvent('download'), guest.page.click('button:has-text("Скачать")')]); assert.equal(download.suggestedFilename(), 'no-text.pdf');
+
+      const { client_id } = await (await fetch(`${w.origin}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Ассистент', redirect_uris: ['http://127.0.0.1:43119/cb'] }) })).json();
+      await guest.page.route('http://127.0.0.1:43119/**', r => r.fulfill({ body: 'ok' }));
+      await guest.page.goto(`/oauth/authorize?${new URLSearchParams({ client_id, redirect_uri: 'http://127.0.0.1:43119/cb', response_type: 'code', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256', state: 'st' })}`);
+      await guest.page.waitForSelector('h1:has-text("Подключить «Ассистент»?")'); assert.match(await guest.page.textContent('.gate') ?? '', /Олег Новиков.*127\.0\.0\.1:43119/s); await guest.page.click('button:text-is("Подключить")'); await guest.page.waitForURL(/127\.0\.0\.1:43119\/cb\?.*code=/);
+      assert.deepEqual([...anna.errors, ...guest.errors], []);
+    } finally { await w.stop(); }
+  });
+});
