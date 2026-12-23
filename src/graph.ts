@@ -1,0 +1,402 @@
+// Единый граф: запись со слиянием, чтение, списки, дельта и история. HTTP и MCP вызывают одни и те же методы.
+import { randomUUID } from 'node:crypto';
+import { emit, iso, isUuid, requireMember, requireOwner, sha, uuid, write, type Channel, type Ctx, type Member } from './access.ts';
+import { Fault, LIMITS, notFound, type Filters, type Operation, type QueryRequest, type TypeDef, type ViewDef } from './contract.ts';
+import type { Database, Sql } from './db.ts';
+import { indexText } from './index-text.ts';
+import { merge, same, type State } from './merge.ts';
+import { preset } from './preset.ts';
+
+type Link = { relation: string; toId: string };
+type Snapshot = State & { links: Link[] };
+export type Row = { id: string; project_id: string; type: string; title: string; fields: Record<string, unknown>; schema_version: number; version: number;
+  text_version: number; text_hash: string; created_at: Date; updated_at: Date; updated_by: string; deleted_at: Date | null };
+type Change = { path: string; from: unknown; to: unknown };
+type Source = Extract<Operation, { op: 'create' }>['object']['sources'];
+export type OpResult = { requestId: string; ok: true; objectId: string; version: number; eventId: string | null };
+export type OpFailure = { requestId: string; ok: false; status: number; error: { code: string; message: string; traceId: string; details: Record<string, unknown> } };
+
+const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+export function decode<T>(cursor: string): T {
+  try { return (JSON.parse(Buffer.from(cursor, 'base64url').toString()) ?? {}) as T; }
+  catch { throw new Fault(422, 'VALIDATION', 'Некорректный курсор.'); }
+}
+const canonical = (v: unknown): unknown => Array.isArray(v) ? v.map(canonical)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1).map(([k, x]) => [k, canonical(x)])) : v;
+const digest = (v: unknown) => sha(JSON.stringify(canonical(v)));
+const invalid = (message: string, path: string) => new Fault(422, 'VALIDATION', message, { path });
+
+export async function typeDef(sql: Sql, projectId: string, type: string) {
+  const [s] = await sql.query<{ version: number; definition: TypeDef }>('select version, definition from schemas where project_id = $1 and type = $2', [projectId, type]);
+  if (!s) throw invalid(`Типа «${type}» нет в проекте. Доступные типы перечислены в manifest.`, 'type');
+  return { type, version: s.version, ...s.definition };
+}
+
+/** Короткая карточка: длинный Markdown и длинные строки остаются за запросом по ID. */
+const compact = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields)
+  .map(([k, v]) => [k, typeof v === 'string' && v.length > 240 ? `${v.slice(0, 240)}…` : v]));
+export const card = (o: Row) => ({ id: o.id, projectId: o.project_id, type: o.type, title: o.title, fields: compact(o.fields), version: o.version, updatedAt: iso(o.updated_at), updatedBy: o.updated_by });
+
+export function filterSql(f: Filters, params: unknown[]) {
+  const p = (v: unknown) => `$${params.push(v)}`;
+  const ids = (list: string[]) => list.filter(isUuid);
+  return [
+    f.types && `o.type = any(${p(f.types)}::text[])`, f.ids && `o.id = any(${p(ids(f.ids))}::uuid[])`,
+    f.assigneeId && `o.fields->>'assigneeId' = ${p(f.assigneeId)}`, f.status && `o.fields->>'status' = any(${p(f.status)}::text[])`,
+    f.relatedTo && (r => `exists (select 1 from edges e join objects r on r.id = any(${r}::uuid[]) and r.deleted_at is null where (e.from_id = o.id and e.to_id = r.id) or (e.to_id = o.id and e.from_id = r.id))`)(p(ids([f.relatedTo]))),
+  ].filter(Boolean).map(c => ` and ${c}`).join('');
+}
+const matches = (f: Filters, id: string, type: string, s: Snapshot | null) => !!s && (!f.types || f.types.includes(type)) && (!f.ids || f.ids.includes(id))
+  && (!f.assigneeId || s.fields.assigneeId === f.assigneeId) && (!f.status || f.status.includes(String(s.fields.status)));
+
+type SyncCursor = { p: string; m: string; f: string; s: number; t: number };
+const SORTS: Record<string, { key: string; dir: 'asc' | 'desc' }> = {
+  updated: { key: `to_char(o.updated_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US')`, dir: 'desc' },
+  created: { key: `to_char(o.created_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US')`, dir: 'desc' },
+  title: { key: 'lower(o.title)', dir: 'asc' }, due: { key: `coalesce(o.fields->>'dueDate', '9999-12-31')`, dir: 'asc' },
+};
+
+export class Graph {
+  db: Database; onWrite: () => void = () => {};
+  constructor(db: Database) { this.db = db; }
+
+  // ---------- Чтение ----------
+  async manifest(ctx: Ctx, projectId: string) {
+    const me = await requireMember(this.db, ctx, projectId);
+    const [p] = await this.db.query('select * from projects where id = $1', [projectId]);
+    const types = await this.db.query<{ type: string; version: number; definition: TypeDef; count: number }>(`select s.type, s.version, s.definition,
+      (select count(*)::int from objects o where o.project_id = s.project_id and o.type = s.type and o.deleted_at is null) as count from schemas s where s.project_id = $1 order by s.type`, [projectId]);
+    const views = await this.db.query<{ definition: ViewDef }>('select definition from views where project_id = $1 order by position', [projectId]);
+    const skills = await this.db.query(`select id, title, fields->>'purpose' as purpose from objects where project_id = $1 and type = 'skill' and deleted_at is null order by title limit 50`, [projectId]);
+    return {
+      projectId, name: p.name, demo: p.demo, preset: p.preset, selfMemberId: me.memberId, role: me.role,
+      permissions: ['read', 'write', ...(me.role === 'owner' ? ['invite', 'manage_members', 'manage_schema', 'manage_skills', 'manage_sources'] : [])],
+      schemaVersion: Math.max(...types.map(t => t.version)),
+      types: types.map(t => ({ type: t.type, label: t.definition.label, description: t.definition.description, count: t.count, fields: Object.keys(t.definition.fields) })),
+      views: views.map(v => v.definition), skills, trustedSources: p.trusted_sources, operations: ['create', 'patch', 'link', 'unlink', 'delete', 'source_check'],
+      limits: { batch: LIMITS.batch, page: LIMITS.maxPage, search: LIMITS.search, fileBytes: LIMITS.fileBytes }, cursor: this.#cursor(projectId, me, {}, p.seq),
+    };
+  }
+  async schema(ctx: Ctx, projectId: string, type: string) { await requireMember(this.db, ctx, projectId); return typeDef(this.db, projectId, type); }
+
+  async get(ctx: Ctx, projectId: string, id: string) {
+    await requireMember(this.db, ctx, projectId);
+    const [o] = await this.db.query<Row>('select * from objects where id = $1 and project_id = $2 and deleted_at is null', [uuid(id), projectId]);
+    if (!o) throw notFound();
+    const links = await this.db.query(`select e.relation, o.id, o.type, o.title, e.from_id = $1 as outgoing from edges e join objects o on o.id = case when e.from_id = $1 then e.to_id else e.from_id end
+      where (e.from_id = $1 or e.to_id = $1) and o.deleted_at is null order by e.relation, o.title limit 400`, [id]);
+    const sources = await this.db.query(`select s.*, s.source = any(p.trusted_sources) as trusted from sources s join projects p on p.id = s.project_id where s.object_id = $1 order by s.source`, [id]);
+    const [f] = await this.db.query(`select mime, size, status, reason, jsonb_array_length(pages) as pages from attachments where object_id = $1`, [id]);
+    return {
+      ...card(o), fields: o.fields, schemaVersion: o.schema_version, createdAt: iso(o.created_at),
+      links: links.filter(l => l.outgoing).map(l => ({ relation: l.relation, toId: l.id, type: l.type, title: l.title })),
+      incoming: links.filter(l => !l.outgoing).map(l => ({ relation: l.relation, fromId: l.id, type: l.type, title: l.title })),
+      sources: sources.map(s => ({ source: s.source, externalId: s.external_id, url: s.url, revision: s.revision, fetchedAt: iso(s.fetched_at), checkedAt: iso(s.checked_at), status: s.status, reason: s.reason, trusted: s.trusted })),
+      file: f ? { mime: f.mime, size: f.size, status: f.status, reason: f.reason, pageCount: f.pages ?? null } : null,
+    };
+  }
+  async list(ctx: Ctx, q: QueryRequest) {
+    if (!q.projectId) throw invalid('Для списка укажите projectId.', 'projectId');
+    const me = await requireMember(this.db, ctx, q.projectId);
+    let filters = q.filters ?? {}, sort = q.sort;
+    if (q.view) {
+      const [v] = await this.db.query<{ definition: ViewDef }>('select definition from views where project_id = $1 and id = $2', [q.projectId, q.view]);
+      if (!v) throw invalid('Такого представления нет. Список представлений есть в manifest.', 'view');
+      filters = { types: v.definition.types, ...filters }; sort ??= v.definition.sort as QueryRequest['sort'];
+    }
+    sort ??= 'updated';
+    const scope = digest([filters, sort]);
+    const after = q.cursor ? decode<{ k: string; id: string; h: string; c: string }>(q.cursor) : null;
+    if (after && (after.h !== scope || !isUuid(String(after.id)))) throw invalid('Курсор относится к другой выборке. Начните список сначала.', 'cursor');
+    // Граница снимка берётся до чтения первой страницы, поэтому дельта не пропустит ни одной правки.
+    let syncCursor = after?.c;
+    if (!syncCursor) {
+      const [{ seq }] = await this.db.query<{ seq: number }>('select seq from projects where id = $1', [q.projectId]);
+      syncCursor = this.#cursor(q.projectId, me, filters, seq);
+    }
+    const { key, dir } = SORTS[sort], params: unknown[] = [q.projectId];
+    let where = filterSql(filters, params);
+    if (after) where += ` and (${key}, o.id::text) ${dir === 'asc' ? '>' : '<'} ($${params.push(after.k)}, $${params.push(after.id)})`;
+    const limit = q.limit ?? LIMITS.list;
+    const rows = await this.db.query<Row & { k: string }>(`select o.*, ${key} as k from objects o where o.project_id = $1 and o.deleted_at is null${where}
+      order by ${key} ${dir}, o.id::text ${dir} limit $${params.push(limit + 1)}`, params);
+    const page = rows.slice(0, limit), last = page.at(-1);
+    return { items: page.map(card), nextCursor: rows.length > limit && last ? encode({ k: last.k, id: last.id, h: scope, c: syncCursor }) : null, syncCursor };
+  }
+
+  // ---------- Запись ----------
+  async mutate(ctx: Ctx, projectId: string, ops: Operation[], traceId: string): Promise<{ results: (OpResult | OpFailure)[] }> {
+    await requireMember(this.db, ctx, projectId);
+    const results: (OpResult | OpFailure)[] = [];
+    for (const op of ops) {
+      try { results.push(await write(this.db, ctx, projectId, (tx, me) => this.#once(tx, ctx, projectId, me, op))); }
+      catch (e) {
+        if (!(e instanceof Fault)) console.error(JSON.stringify({ level: 'error', op: `mutate.${op.op}`, traceId, error: (e as Error).message }));
+        const f = e instanceof Fault ? e : new Fault(500, 'INTERNAL', 'Не удалось сохранить изменение. Повторите с тем же requestId.');
+        results.push({ requestId: op.requestId, ok: false, status: f.status, error: { code: f.code, message: f.message, traceId, details: f.details } });
+      }
+    }
+    this.onWrite();
+    return { results };
+  }
+  /** Запоминаются только успехи: потерянный ответ вернётся прежним, а ошибку можно исправить и повторить. */
+  async #once(tx: Sql, ctx: Ctx, projectId: string, me: Member, op: Operation): Promise<OpResult> {
+    const { requestId, ...body } = op, hash = digest(body);
+    const [prev] = await tx.query<{ body_hash: string; result: OpResult }>('select body_hash, result from requests where member_id = $1 and project_id = $2 and request_id = $3', [me.memberId, projectId, requestId]);
+    if (prev && prev.body_hash !== hash) throw new Fault(409, 'IDEMPOTENCY_MISMATCH', 'Этот requestId уже использован для другого изменения. Возьмите новый.');
+    if (prev) return prev.result;
+    const result: OpResult = { requestId, ok: true, ...await this.#apply(tx, ctx.channel, projectId, me, op) };
+    await tx.query('insert into requests(member_id, project_id, request_id, body_hash, result) values ($1,$2,$3,$4,$5::jsonb)', [me.memberId, projectId, requestId, hash, JSON.stringify(result)]);
+    return result;
+  }
+  async #apply(tx: Sql, channel: Channel, projectId: string, me: Member, op: Operation): Promise<{ objectId: string; version: number; eventId: string | null }> {
+    if (op.op === 'create') return this.create(tx, channel, projectId, me, op.object);
+    const [o] = await tx.query<Row>('select * from objects where id = $1 and project_id = $2 and deleted_at is null for update', [uuid(op.objectId), projectId]);
+    if (!o) throw notFound();
+    const def = await typeDef(tx, projectId, o.type);
+    if (def.ownerOnly) requireOwner(me);
+    if (op.op === 'source_check') return this.#sourceCheck(tx, channel, o, me, op);
+    if (op.baseVersion > o.version) throw invalid('baseVersion больше текущей версии. Перечитайте объект.', 'baseVersion');
+    const links = await tx.query<Link>('select relation, to_id as "toId" from edges where from_id = $1 order by relation, to_id', [o.id]);
+    const state: Snapshot = { title: o.title, fields: o.fields, links };
+
+    if (op.op === 'patch') {
+      let base: Partial<State> = o;
+      if (op.baseVersion < o.version) {
+        const [r] = await tx.query<{ snapshot: Snapshot }>('select snapshot from revisions where object_id = $1 and version = $2', [o.id, op.baseVersion]);
+        if (!r) throw new Fault(409, 'BASE_UNAVAILABLE', 'Исходная версия больше не хранится. Перечитайте объект и повторите правку.', { currentVersion: o.version });
+        base = r.snapshot;
+      }
+      const { next, conflicts } = merge(base, o, op.patch);
+      if (conflicts.length) throw conflict(o.version, conflicts);
+      await this.#validate(tx, projectId, def, next, Object.keys(op.patch.fields ?? {}));
+      return this.#save(tx, channel, me, o, def, state, { ...next, links });
+    }
+    if (op.op === 'link' || op.op === 'unlink') {
+      const has = links.some(l => l.relation === op.relation && l.toId === op.toId);
+      if (has === (op.op === 'link')) return { objectId: o.id, version: o.version, eventId: null };
+      if (op.op === 'link') await this.#validateLinks(tx, projectId, def, [op], o.id);
+      return this.#save(tx, channel, me, o, def, state, { ...state, links: op.op === 'link' ? [...links, { relation: op.relation, toId: op.toId }] : links.filter(l => !(l.relation === op.relation && l.toId === op.toId)) });
+    }
+    if (op.baseVersion !== o.version) throw new Fault(409, 'VERSION_CONFLICT', 'Объект изменился после чтения. Проверьте его ещё раз перед удалением.', { currentVersion: o.version, conflicts: [] });
+    const version = o.version + 1;
+    await tx.query('update objects set deleted_at = now(), updated_at = now(), updated_by = $2, version = $3 where id = $1', [o.id, me.memberId, version]);
+    await tx.query('delete from chunks where object_id = $1', [o.id]);
+    await tx.query('delete from outbox where object_id = $1', [o.id]);
+    return { objectId: o.id, version, eventId: await emit(tx, { projectId, objectId: o.id, kind: 'deleted', version, actorId: me.memberId, channel }) };
+  }
+
+  /** Общая точка создания. Запись с внешним ID обновляет уже существующий объект, а не плодит дубль. */
+  async create(tx: Sql, channel: Channel, projectId: string, me: Member, input: { type: string; title: string; fields: Record<string, unknown>; links?: Link[]; sources?: Source }, internal = false) {
+    const def = await typeDef(tx, projectId, input.type);
+    if (def.ownerOnly) requireOwner(me);
+    if (input.type === 'file' && !internal) throw invalid('Файл создаётся через загрузку: files prepare, затем complete.', 'type');
+    const external = (input.sources ?? []).filter(s => s.externalId);
+    if (external.length > 1) throw invalid('Укажите только один источник с externalId.', 'sources');
+    for (const s of input.sources ?? []) if (Date.parse(s.fetchedAt) > Date.now() + 300_000) throw invalid('fetchedAt не может быть в будущем.', 'sources');
+    if (external[0]) {
+      const [known] = await tx.query('select * from sources where project_id = $1 and source = $2 and external_id = $3', [projectId, external[0].source, external[0].externalId]);
+      if (known) return this.#reimport(tx, channel, me, def, known, external[0], input);
+    }
+    const fields = Object.fromEntries(Object.entries(input.fields).filter(([, v]) => v !== null));
+    for (const [k, f] of Object.entries(def.fields)) if (f.default !== undefined && fields[k] === undefined) fields[k] = f.default;
+    await this.#validate(tx, projectId, def, { title: input.title, fields }, Object.keys(fields), internal);
+    const links = [...new Map((input.links ?? []).map(l => [`${l.relation} ${l.toId}`, l])).values()];
+    await this.#validateLinks(tx, projectId, def, links);
+    const id = randomUUID();
+    const [o] = await tx.query<Row>(`insert into objects(id, project_id, type, title, fields, schema_version, version, text_version, text_hash, updated_by)
+      values ($1,$2,$3,$4,$5::jsonb,$6,1,0,'',$7) returning *`, [id, projectId, input.type, input.title, JSON.stringify(fields), def.version, me.memberId]);
+    for (const l of links) await tx.query('insert into edges(project_id, from_id, relation, to_id) values ($1,$2,$3,$4)', [projectId, id, l.relation, l.toId]);
+    await tx.query('insert into revisions(object_id, version, snapshot) values ($1,1,$2::jsonb)', [id, JSON.stringify({ title: input.title, fields, links })]);
+    for (const s of input.sources ?? []) await tx.query(`insert into sources(id, project_id, object_id, source, external_id, url, revision, checksum, imported, fetched_at, checked_at)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$10)`, [randomUUID(), projectId, id, s.source, s.externalId ?? null, s.url ?? null, s.revision ?? null,
+      digest([input.title, input.fields]), JSON.stringify({ title: input.title, fields: input.fields }), s.fetchedAt]);
+    await indexText(tx, o, def);
+    return { objectId: id, version: 1, eventId: await emit(tx, { projectId, objectId: id, kind: 'created', version: 1, actorId: me.memberId, channel }) };
+  }
+  async #reimport(tx: Sql, channel: Channel, me: Member, def: TypeDef & { version: number; type: string }, known: Record<string, any>, s: NonNullable<Source>[number], input: { type: string; title: string; fields: Record<string, unknown>; links?: Link[] }) {
+    const [o] = await tx.query<Row>('select * from objects where id = $1 for update', [known.object_id]);
+    if (o.deleted_at) throw new Fault(409, 'SOURCE_DELETED', 'Этот объект удалён в проекте. Импорт его не восстанавливает.', { objectId: o.id });
+    if (o.type !== input.type) throw invalid(`Запись источника уже сохранена как «${o.type}».`, 'type');
+    if (new Date(s.fetchedAt) < new Date(known.fetched_at)) throw new Fault(409, 'STALE_SOURCE', 'В проекте уже есть более новая редакция этого источника.', { objectId: o.id, fetchedAt: iso(known.fetched_at) });
+    const current = await tx.query<Link>('select relation, to_id as "toId" from edges where from_id = $1 order by relation, to_id', [o.id]);
+    const added = (input.links ?? []).filter(l => !current.some(c => same([c.relation, c.toId], [l.relation, l.toId])));
+    await this.#validateLinks(tx, o.project_id, def, added, o.id);
+    // Источник меняет только то, что сам изменил; ручная правка того же поля даёт обычный конфликт.
+    const imported = known.imported as State;
+    const { next, conflicts } = merge(imported, o, { title: same(imported.title, input.title) ? undefined : input.title,
+      fields: Object.fromEntries(Object.entries(input.fields).filter(([k, v]) => !same(imported.fields[k], v))) });
+    if (conflicts.length) throw conflict(o.version, conflicts, o.id);
+    await this.#validate(tx, o.project_id, def, next, Object.keys(input.fields));
+    await tx.query(`update sources set url = coalesce($2, url), revision = coalesce($3, revision), checksum = $4, imported = $5::jsonb, fetched_at = $6, checked_at = $6, status = 'ok', reason = null where id = $1`,
+      [known.id, s.url ?? null, s.revision ?? null, digest([input.title, input.fields]), JSON.stringify({ title: input.title, fields: { ...imported.fields, ...input.fields } }), s.fetchedAt]);
+    const extra: Change[] = known.status === 'unverified' ? [{ path: `sources.${s.source}`, from: 'unverified', to: 'ok' }] : [];
+    return this.#save(tx, channel, me, o, def, { title: o.title, fields: o.fields, links: current }, { ...next, links: [...current, ...added] }, extra);
+  }
+  async #sourceCheck(tx: Sql, channel: Channel, o: Row, me: Member, op: Extract<Operation, { op: 'source_check' }>) {
+    const [s] = await tx.query('select * from sources where object_id = $1 and source = $2', [o.id, op.source]);
+    if (!s) throw notFound('У объекта нет такого источника.');
+    if (op.ok) await tx.query(`update sources set status = 'ok', reason = null, checked_at = now() where id = $1`, [s.id]);
+    else await tx.query(`update sources set status = 'unverified', reason = $2 where id = $1`, [s.id, op.reason ?? 'Источник недоступен']);
+    const to = op.ok ? 'ok' : 'unverified';
+    if (s.status === to) return { objectId: o.id, version: o.version, eventId: null };
+    const links = await tx.query<Link>('select relation, to_id as "toId" from edges where from_id = $1 order by relation, to_id', [o.id]);
+    const state = { title: o.title, fields: o.fields, links };
+    return this.#save(tx, channel, me, o, await typeDef(tx, o.project_id, o.type), state, state, [{ path: `sources.${op.source}`, from: s.status, to }]);
+  }
+  async #save(tx: Sql, channel: Channel, me: Member, o: Row, def: TypeDef & { version: number }, before: Snapshot, after: Snapshot, extra: Change[] = []) {
+    const id = (l: Link) => `${l.relation} ${l.toId}`;
+    const added = after.links.filter(l => !before.links.some(b => id(b) === id(l))), removed = before.links.filter(l => !after.links.some(a => id(a) === id(l)));
+    const changes: Change[] = [
+      ...(before.title === after.title ? [] : [{ path: 'title', from: before.title, to: after.title }]),
+      ...[...new Set([...Object.keys(before.fields), ...Object.keys(after.fields)])].filter(k => !same(before.fields[k], after.fields[k]))
+        .map(k => ({ path: `fields.${k}`, from: before.fields[k] ?? null, to: after.fields[k] ?? null })),
+      ...added.map(l => ({ path: `links.${l.relation}`, from: null, to: l.toId })), ...removed.map(l => ({ path: `links.${l.relation}`, from: l.toId, to: null })), ...extra,
+    ];
+    if (!changes.length) return { objectId: o.id, version: o.version, eventId: null }; // пустая правка не создаёт событие
+    const version = o.version + 1;
+    const [saved] = await tx.query<Row>('update objects set title = $2, fields = $3::jsonb, schema_version = $4, version = $5, updated_at = now(), updated_by = $6 where id = $1 returning *',
+      [o.id, after.title, JSON.stringify(after.fields), def.version, version, me.memberId]);
+    for (const l of added) await tx.query('insert into edges(project_id, from_id, relation, to_id) values ($1,$2,$3,$4) on conflict do nothing', [o.project_id, o.id, l.relation, l.toId]);
+    for (const l of removed) await tx.query('delete from edges where from_id = $1 and relation = $2 and to_id = $3', [o.id, l.relation, l.toId]);
+    await tx.query('insert into revisions(object_id, version, snapshot) values ($1,$2,$3::jsonb)', [o.id, version, JSON.stringify({ title: after.title, fields: after.fields, links: after.links.map(({ relation, toId }) => ({ relation, toId })) })]);
+    await indexText(tx, saved, def);
+    return { objectId: o.id, version, eventId: await emit(tx, { projectId: o.project_id, objectId: o.id, kind: 'updated', version, changes, actorId: me.memberId, channel }) };
+  }
+  async #validate(tx: Sql, projectId: string, def: TypeDef, s: State, changed: string[], internal = false) {
+    if (!s.title?.trim()) throw invalid('Заголовок не может быть пустым.', 'title');
+    for (const k of changed) if (!Object.hasOwn(def.fields, k)) throw invalid(`Поля «${k}» нет у этого типа. Доступны: ${Object.keys(def.fields).join(', ')}.`, `fields.${k}`);
+    for (const [k, f] of Object.entries(def.fields)) {
+      const v = s.fields[k], path = `fields.${k}`;
+      if (f.required && (v === undefined || v === '')) throw invalid(`Поле «${f.label}» обязательно.`, path);
+      if (v === undefined || !changed.includes(k)) continue;
+      if (f.readOnly && !internal) throw invalid(`Поле «${f.label}» заполняет сервер.`, path);
+      const str = typeof v === 'string';
+      const good = f.type === 'text' ? str && v.length <= 4000 : f.type === 'markdown' ? str : f.type === 'number' ? typeof v === 'number' : f.type === 'boolean' ? typeof v === 'boolean'
+        : f.type === 'tags' ? Array.isArray(v) : f.type === 'enum' ? str && !!f.options?.some(o => o.value === v) : f.type === 'url' ? str && /^https?:\/\//.test(v) && URL.canParse(v)
+        : f.type === 'date' ? str && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v)
+        : f.type === 'datetime' ? str && /(Z|[+-]\d\d:\d\d)$/.test(v) && !Number.isNaN(Date.parse(v)) : str;
+      if (!good) throw invalid(`Неверное значение поля «${f.label}» (${f.type}${f.options ? `: ${f.options.map(o => o.value).join(', ')}` : f.type === 'date' ? ' ГГГГ-ММ-ДД' : ''}).`, path);
+      if (f.type === 'member') {
+        const [m] = isUuid(v as string) ? await tx.query('select id from memberships where id::text = $1 and project_id = $2 and removed_at is null', [v, projectId]) : [];
+        if (!m) throw invalid('Исполнителем может быть только действующий участник проекта. Возьмите memberId из списка участников.', path);
+      }
+    }
+  }
+  async #validateLinks(tx: Sql, projectId: string, def: TypeDef, links: Link[], self?: string) {
+    for (const l of links) {
+      const r = def.relations[l.relation];
+      if (!Object.hasOwn(def.relations, l.relation)) throw invalid(`Связи «${l.relation}» нет у этого типа. Доступны: ${Object.keys(def.relations).join(', ')}.`, `links.${l.relation}`);
+      const [to] = await tx.query<{ type: string }>('select type from objects where id = $1 and project_id = $2 and deleted_at is null', [uuid(l.toId), projectId]);
+      if (!to || l.toId === self) throw notFound('Связанный объект не найден или недоступен.');
+      if (!r.to.includes('*') && !r.to.includes(to.type)) throw invalid(`Связь «${r.label}» ведёт только на: ${r.to.join(', ')}.`, `links.${l.relation}`);
+    }
+  }
+  /** Расширение без миграции: можно добавлять поля, варианты и связи. Несовместимая смена типа отклоняется. */
+  extendSchema(ctx: Ctx, projectId: string, type: string, next: TypeDef) {
+    return write(this.db, ctx, projectId, async (tx, me) => {
+      requireOwner(me);
+      if (!/^[a-z][a-z0-9_]{1,40}$/.test(type)) throw invalid('Имя типа: латиница в нижнем регистре, цифры и подчёркивание.', 'type');
+      const [old] = await tx.query<{ version: number; definition: TypeDef }>('select version, definition from schemas where project_id = $1 and type = $2', [projectId, type]);
+      for (const [k, f] of Object.entries(old?.definition.fields ?? {})) {
+        const n = next.fields[k];
+        if (!n || n.type !== f.type || (f.options ?? []).some(o => !n.options?.some(x => x.value === o.value)) || (n.required && !f.required)) throw new Fault(409, 'MIGRATION_REQUIRED', `Поле «${k}» меняется несовместимо. Нужна миграция данных.`, { path: `fields.${k}` });
+      }
+      for (const [k, f] of Object.entries(next.fields)) if (old && !old.definition.fields[k] && f.required) throw new Fault(409, 'MIGRATION_REQUIRED', `Новое поле «${k}» не может быть обязательным: у старых объектов его нет.`, { path: `fields.${k}` });
+      for (const k of Object.keys(old?.definition.relations ?? {})) if (!next.relations[k]) throw new Fault(409, 'MIGRATION_REQUIRED', `Связь «${k}» нельзя убрать без миграции.`, { path: `relations.${k}` });
+      if (old?.definition.ownerOnly && !next.ownerOnly) throw invalid('Нельзя снять ограничение «только владелец».', 'ownerOnly');
+      const version = (old?.version ?? 0) + 1;
+      await tx.query('insert into schemas(project_id, type, version, definition) values ($1,$2,$3,$4::json) on conflict (project_id, type) do update set version = excluded.version, definition = excluded.definition', [projectId, type, version, JSON.stringify(next)]);
+      await emit(tx, { projectId, kind: 'schema_updated', actorId: me.memberId, channel: ctx.channel, changes: [{ path: type, from: old?.version ?? null, to: version }] });
+      return { type, version, ...next };
+    });
+  }
+  /** Навыки пресета имеют устойчивый внешний ID, поэтому повторная установка не создаёт копий. */
+  installSkills(ctx: Ctx, projectId: string) {
+    return write(this.db, ctx, projectId, async (tx, me) => {
+      const [p] = await tx.query<{ preset: string | null }>('select preset from projects where id = $1', [projectId]);
+      for (const s of preset(p.preset).skills) {
+        const [known] = await tx.query(`select 1 from sources where project_id = $1 and source = 'Пресет ОСП' and external_id = $2`, [projectId, s.key]);
+        if (!known) await this.create(tx, 'system', projectId, me, { type: 'skill', title: s.title, fields: s.fields, sources: [{ source: 'Пресет ОСП', externalId: s.key, fetchedAt: new Date().toISOString() }] });
+      }
+    });
+  }
+
+  // ---------- Дельта и история ----------
+  #cursor(projectId: string, me: Member, filters: Filters, seq: number) { return encode({ p: projectId, m: me.memberId, f: digest(filters), s: seq, t: Date.now() } satisfies SyncCursor); }
+
+  async sync(ctx: Ctx, projectId: string, cursor: string, filters: Filters = {}, limit = LIMITS.list) {
+    const me = await requireMember(this.db, ctx, projectId);
+    if (filters.relatedTo) throw invalid('Для sync доступны фильтры types, ids, assigneeId и status.', 'filters.relatedTo');
+    const c = decode<SyncCursor>(cursor);
+    if (c.p !== projectId || c.m !== me.memberId || !Number.isSafeInteger(c.s) || !Number.isFinite(c.t)) throw invalid('Курсор относится к другому проекту или участнику.', 'cursor');
+    if (c.f !== digest(filters)) throw invalid('Фильтр изменился. Сделайте новую выборку query list и возьмите из неё syncCursor.', 'filters');
+    const [{ seq: head }] = await this.db.query<{ seq: number }>('select seq from projects where id = $1', [projectId]);
+    if (c.t < Date.now() - LIMITS.cursorDays * 86_400_000 || c.s > head) throw new Fault(410, 'CURSOR_EXPIRED', 'Курсор устарел. Повторите manifest и начальную выборку query list, затем продолжайте с нового курсора.');
+    const rows = await this.db.query(`select e.*, o.type, o.title, o.created_at as object_created, now_.snapshot as after, prev.snapshot as before from events e
+      join objects o on o.id = e.object_id
+      left join revisions now_ on now_.object_id = e.object_id and now_.version = e.version
+      left join revisions prev on prev.object_id = e.object_id and prev.version = e.version - 1
+      where e.project_id = $1 and e.seq > $2 and e.seq <= $3 order by e.seq limit $4`, [projectId, c.s, head, limit + 1]);
+    const page = rows.slice(0, limit), hasMore = rows.length > limit;
+    const changes = page.flatMap(e => {
+      const was = matches(filters, e.object_id, e.type, e.kind === 'created' ? null : e.before), is = matches(filters, e.object_id, e.type, e.kind === 'deleted' ? null : e.after);
+      if (!was && !is) return []; // вне выборки, но курсор всё равно продвигается
+      const kind = e.kind === 'created' ? 'created' : e.kind === 'deleted' ? 'deleted' : !was ? 'added' : !is ? 'removed' : 'updated';
+      const row = { ...e.after, id: e.object_id, project_id: projectId, type: e.type, version: e.version, updated_at: e.created_at, updated_by: e.actor_id } as Row;
+      return [{ eventId: e.id, objectId: e.object_id, type: e.type, kind, version: e.version, actorId: e.actor_id, channel: e.channel, at: iso(e.created_at),
+        ...(kind === 'created' || kind === 'added' ? { object: card(row) } : kind === 'updated' ? { patch: patchOf(e.changes) } : {}) }];
+    });
+    return { changes, nextCursor: this.#cursor(projectId, me, filters, hasMore ? page.at(-1)!.seq : head), hasMore };
+  }
+  async activity(ctx: Ctx, projectId: string, cursor?: string, objectId?: string, limit = LIMITS.list) {
+    await requireMember(this.db, ctx, projectId);
+    const before = cursor ? decode<number>(cursor) : 2 ** 31 - 1;
+    if (!Number.isSafeInteger(before)) throw invalid('Некорректный курсор.', 'cursor');
+    const params: unknown[] = [projectId, before, limit + 1];
+    const rows = await this.db.query(`select e.*, u.name, o.type, o.title, o.deleted_at from events e join memberships m on m.id = e.actor_id join users u on u.id = m.user_id
+      left join objects o on o.id = e.object_id where e.project_id = $1 and e.seq < $2${objectId ? ` and e.object_id = $${params.push(uuid(objectId))}` : ''} order by e.seq desc limit $3`, params);
+    const defs = Object.fromEntries((await this.db.query<{ type: string; definition: TypeDef }>('select type, definition from schemas where project_id = $1', [projectId])).map(s => [s.type, s.definition]));
+    const people = Object.fromEntries((await this.db.query('select m.id, u.name from memberships m join users u on u.id = m.user_id where m.project_id = $1', [projectId])).map(m => [m.id, m.name]));
+    const linked = rows.flatMap(e => (e.changes as Change[]).filter(c => c.path.startsWith('links.')).map(c => c.to ?? c.from));
+    const titles = Object.fromEntries((await this.db.query('select id, title from objects where project_id = $1 and id = any($2::uuid[])', [projectId, linked])).map(o => [o.id, o.title]));
+    const short = (v: unknown) => typeof v === 'string' && v.length > 200 ? `${v.slice(0, 200)}…` : v ?? null;
+    const page = rows.slice(0, limit);
+    return {
+      items: page.map(e => ({ eventId: e.id, at: iso(e.created_at), kind: e.kind, channel: e.channel, actor: { memberId: e.actor_id, displayName: e.name },
+        summary: describe(e, defs[e.type], people, titles), object: e.object_id ? { id: e.object_id, type: e.type, title: e.title, deleted: !!e.deleted_at } : null,
+        changes: (e.changes as Change[]).map(c => ({ path: c.path, from: short(c.from), to: short(c.to) })) })),
+      nextCursor: rows.length > limit ? encode(page.at(-1)!.seq) : null,
+    };
+  }
+}
+const conflict = (currentVersion: number, conflicts: unknown[], objectId?: string) =>
+  new Fault(409, 'VERSION_CONFLICT', 'Эти поля уже изменены. Сравните значения, решите, какое оставить, и повторите с новой baseVersion и новым requestId.', { currentVersion, conflicts, ...(objectId ? { objectId } : {}) });
+
+function patchOf(changes: Change[]) {
+  const patch: Record<string, any> = {}, omitted: string[] = [];
+  for (const c of changes) {
+    const [group, ...rest] = c.path.split('.'), key = rest.join('.');
+    if (typeof c.to === 'string' && c.to.length > 2000) { omitted.push(c.path); continue; }
+    if (group === 'title') patch.title = c.to;
+    else if (group === 'links') ((patch.links ??= {})[c.to ? 'added' : 'removed'] ??= []).push({ relation: key, toId: c.to ?? c.from });
+    else (patch[group] ??= {})[key] = c.to;
+  }
+  return omitted.length ? { ...patch, omitted } : patch; // длинный текст запрашивается по ID
+}
+function describe(e: Record<string, any>, def: TypeDef | undefined, people: Record<string, string>, titles: Record<string, string>) {
+  if (e.kind === 'member_joined') return 'Вступление в проект';
+  if (e.kind === 'member_removed') return `Доступ отозван: ${e.changes[0]?.from}`;
+  if (e.kind === 'schema_updated') return `Тип «${e.changes[0]?.path}» расширен`;
+  if (e.kind === 'created') return `Создано: ${def?.label.toLowerCase() ?? e.type}`;
+  if (e.kind === 'deleted') return 'Удалено';
+  return (e.changes as Change[]).map(c => {
+    const [group, ...rest] = c.path.split('.'), key = rest.join('.'), f = def?.fields[key];
+    if (group === 'title') return `Название: «${c.from}» → «${c.to}»`;
+    if (group === 'links') return `${c.to ? 'Связь' : 'Связь убрана'}: ${def?.relations[key]?.label ?? key} → ${titles[String(c.to ?? c.from)] ?? 'объект'}`;
+    if (group === 'sources') return c.to === 'ok' ? `Источник «${key}» снова подтверждён` : `Источник «${key}» недоступен`;
+    if (!f || f.type === 'markdown') return `Изменено: ${f?.label ?? key}`;
+    const show = (v: unknown) => v === null ? '—' : f.type === 'member' ? people[String(v)] ?? 'участник' : f.options?.find(o => o.value === v)?.label ?? String(v).slice(0, 80);
+    return `${f.label}: ${show(c.from)} → ${show(c.to)}`;
+  }).join('; ');
+}
