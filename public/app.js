@@ -587,6 +587,11 @@ function newProject(trigger, p) {
           const r = await api('POST', '/projects', { ...data, preset: 'osp', requestId: key(data) });
           refreshHome();
           if (top() !== layer) return;
+          const panel = layer.el.querySelector('.sheet');
+          panel.classList.add('created');
+          if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+            await new Promise(resolve => setTimeout(resolve, 670));
+          if (top() !== layer) return;
           layer.el.classList.add('handoff');
           await back();
           openProject(r.id, undefined, true);
@@ -1005,6 +1010,7 @@ function openProject(id, depth, onboard = false) {
       h(
         'div',
         { class: 'column roster' },
+        h('h2', {class:'sectionTitle'}, 'Люди', h('small',{},p.members.length)),
         p.manifest.description && h('p', { class: 'hint' }, p.manifest.description),
         h(
           'ul',
@@ -1135,7 +1141,7 @@ function openProject(id, depth, onboard = false) {
     const bar = h(
       'div',
       { class: 'toolbar' },
-      h('span', {}, total ? `${partial ? 'Показано' : 'Всего'}: ${total}` : ''),
+      h('h2', {class:'sectionTitle'}, view.title, h('small',{},String(total)+(partial?'+':''))),
       h(
         'button',
         {
@@ -1222,6 +1228,7 @@ function about(p, o) {
   if (o.type === 'file')
     return [f.mime === 'application/pdf' ? 'PDF' : 'Текст', f.size && size(f.size), f.description].filter(Boolean).join(' · ');
   if (o.type === 'startup') return [f.stage, f.request].filter(Boolean).join(' · ');
+  if (o.type === 'note') return String(f.body || '').replace(/[#*_]/g,'').trim().slice(0,160);
   return f.competencies ?? f.summary ?? '';
 }
 function row(p, o) {
@@ -1398,6 +1405,7 @@ function openObject(p, id, depth) {
     ),
     h('main', { class: 'scroll' }, body),
   );
+  fly(el,[{opacity:0,transform:'translateY(25px) scale(.98)'},{opacity:1,transform:'none'}]);
   let o,
     def,
     alive = true;
@@ -1637,9 +1645,9 @@ function openObject(p, id, depth) {
       isTask ? quick() : '',
       ...Object.entries(def.fields)
         .filter(([k]) => !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '')
-        .map(([k, f]) => h('section', {}, h('h2', {}, f.label), value(p, f, o.fields[k]))),
+        .map(([k, f]) => h('section', {}, o.type === 'note' && k === 'body' ? null : h('h2', {}, f.label), value(p, f, o.fields[k]))),
       o.file ? filePart(p, o, pages, () => alive) : '',
-      (isTask || def.relations.context || extra.length) &&
+      (isTask || def.relations.context || extra.length > 0) &&
         h(
           'div',
           { class: 'actions' },

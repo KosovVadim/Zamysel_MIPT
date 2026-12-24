@@ -280,6 +280,9 @@ button:active:not(:disabled) {
   opacity: 0;
 }
 .room > .middle {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   position: relative;
   display: block;
 }
@@ -738,3 +741,69 @@ button:active:not(:disabled) {
 .searching:has(.finder) .new {
   pointer-events: none;
 }
+
+/* Project detail hierarchy */
+.screen :is(.column,.row,.list,.field,.actions,.settings,.form,.sheet,.command,.record,.quick,.card) { min-width:0; overflow-wrap:anywhere }
+.screen :is(.row,.actions,.form,.settings) > *:not(svg,.avatar,.icon-btn) { min-width:0; max-width:100% }
+.screen .btn,.sheet .btn { white-space:normal; line-height:1.35; max-width:100%; overflow-wrap:anywhere }
+.sectionTitle,.card h1,.settings h2 {text-wrap:balance}
+.room .sectionTitle {display:flex;gap:12px;align-items:baseline;color:#202124;font-size:26px;font-weight:720;letter-spacing:-.7px;line-height:1.25}
+.sectionTitle small {font-size:15px;letter-spacing:0;font-weight:500;color:#85868b}
+.roster,.records {gap:19px;grid-template-columns:minmax(0,1fr)}
+.roster .sectionTitle {padding-block:6px}
+.roster .hint {margin: -6px 0 0;font-size:16px;line-height:1.55}
+.records .toolbar {margin:0}
+.records .toolbar .btn {margin:0;padding:10px 18px;font-weight:600}
+.records section {background:none;overflow:visible}
+.records section h2 {padding:2px 6px 10px;font-size:14px;color:#68696c;font-weight:650}
+.list .row,.roster>.row {padding:16px;gap:13px;align-items:center}
+.list .row strong,.roster>.row {font-weight:650;font-size:16px;line-height:1.36;letter-spacing:-.18px}
+.list .row p,.list .row .meta,.settings p,.card .meta {font-size:14px;line-height:1.5;color:#68696e;margin:4px 0 0;display:block}
+.records .list .row p,.found .list .row p {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.list .row>.icon {align-self:flex-start;margin-top:1px;color:#7a7c80}
+.list .row>.icon-doing {color:#3586ff}
+.list .row>.icon-done {color:#2bae56}
+.list .row>.icon-blocked {color:#e24a4a}
+.list .row>.icon-note {color:#555658}
+.roster .avatar {width:48px;height:48px;font-size:16px;font-weight:650}
+.records .avatar.small {width:33px;height:33px;font-size:12px}
+.roster>.row {min-height:60px;border-radius:32px;font-size:15px}
+.roster>.row+.row {margin-top:-9px}
+.roster>.row .icon {margin:0 10px}
+.roster>.row[aria-label] {background:#323336;color:white}
+.screen:has(.card)>.bar {padding:16px 16px 20px;gap:10px}
+.screen:has(.card)>.bar .icon-btn {background:white}
+.screen:has(.card)>.bar p {font-size:15px;color:#68696b}
+.card h1 {font-size:27px;font-weight:730;line-height:1.2;letter-spacing:-.65px;margin:6px 2px 24px}
+.card section {margin-top:24px}
+.card section>h2,.quick label {font-size:14px;line-height:1.4;color:#68696b;font-weight:600}
+.card section>h2 {margin-bottom:9px}
+.card .prose {font-size:17px;line-height:1.65;letter-spacing:-.1px;padding:0 2px}
+.prose :is(h3,h4) {font-size:19px;line-height:1.3}
+.quick .choices {grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.quick .choice {border-radius:23px;box-shadow:none;padding:12px;font-size:14px;min-height:52px;transition:background .28s,color .28s}
+.quick .choice .icon {width:20px;height:20px}
+.quick .choice[aria-pressed=true]:has(.icon-done) {background:#238a46;color:white}
+.quick label {gap:8px}
+.quick select {font-size:16px;color:#222;min-height:54px;padding-inline-start:18px;border:0}
+.card .actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:9px;margin-top:16px}
+.card .actions .btn {padding:12px;border:0;font-size:14px;min-height:50px}
+.card section:last-child {padding-top:20px;border-top:1px solid #e6e6e7}
+.sheet .settings {gap:26px;padding-top:12px}
+.sheet .settings section {gap:10px;display:flex;flex-direction:column;align-items:stretch}
+.sheet .settings h2 {font-size:18px;font-weight:700}
+.sheet .settings .command {background:#f6f6f6;border-radius:20px;padding:4px 10px 4px 15px}
+.sheet .settings code {white-space:pre-wrap;overflow-wrap:anywhere}
+.sheet .log .row {align-items:flex-start;padding:16px 10px}
+.sheet .log .meta {font-size:12px}
+.sheet .body {scrollbar-width:none}
+.sheet .form {grid-template-columns:minmax(0,1fr)}
+.sheet.compact.created {animation:welcome .68s ease-out both}
+.created .action {background:#2bae56;transition:background .22s}
+.created .action[aria-busy=true]{opacity:1}
+@keyframes welcome {
+  0% {box-shadow:0 0 0 transparent}
+  40% {box-shadow:0 0 15px 3px #68ed9866,0 0 56px 14px #28d76980,0 0 115px 30px #21ba572e}
+  100% {box-shadow:0 0 46px 8px #2bae5622}
+}
+@media (max-width:355px) {.quick .choice{padding:9px;font-size:13px;gap:4px}}
