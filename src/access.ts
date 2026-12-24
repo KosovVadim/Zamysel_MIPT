@@ -110,18 +110,21 @@ export class Access {
   async listProjects(userId: string, cursor?: string, limit = LIMITS.list) {
     const offset = cursor ? Number(Buffer.from(cursor, 'base64url').toString()) : 0;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Fault(422, 'VALIDATION', 'Некорректный курсор.');
-    const rows = await this.db.query(`select p.id, p.name, p.icon, p.updated_at, p.demo, m.role from projects p join memberships m on m.project_id = p.id
+    const rows = await this.db.query(`select p.id, p.name, p.icon, p.updated_at, p.demo, m.role, p.description, p.seq,
+      (select count(*)::int from events e where e.project_id=p.id and e.seq>m.seen_seq and (e.actor_id<>m.id or e.channel='mcp')) as unread,
+      (select count(*)::int from objects o where o.project_id=p.id and o.deleted_at is null and o.type='task') as tasks,
+      (select count(*)::int from memberships a where a.project_id=p.id and a.removed_at is null) as people from projects p join memberships m on m.project_id = p.id
       where m.user_id = $1 and m.removed_at is null order by p.name, p.id limit $2 offset $3`, [userId, limit + 1, offset]);
-    return { items: rows.slice(0, limit).map(p => ({ id: p.id, name: p.name, icon: p.icon, updatedAt: iso(p.updated_at), role: p.role, demo: p.demo })),
+    return { items: rows.slice(0, limit).map(p => ({ id: p.id, name: p.name, icon: p.icon, updatedAt: iso(p.updated_at), role: p.role, demo: p.demo, description:p.description, tasks:p.tasks, people:p.people, unread:p.unread, seq:p.seq })),
       nextCursor: rows.length > limit ? Buffer.from(String(offset + limit)).toString('base64url') : null };
   }
   /** id выводится из пользователя и requestId, поэтому повтор запроса не создаёт второй проект. */
-  async createProject(ctx: Ctx, input: { name: string; preset?: string; requestId: string; demo?: boolean }) {
+  async createProject(ctx: Ctx, input: { name: string; icon?:string; description?:string; preset?: string; requestId: string; demo?: boolean }) {
     const h = createHmac('sha256', this.#key).update(JSON.stringify(['project', ctx.userId, input.requestId])).digest('hex');
     const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
     await this.db.transaction(async tx => {
-      const created = await tx.query('insert into projects(id, name, icon, preset, demo) values ($1,$2,$3,$4,$5) on conflict (id) do nothing returning id',
-        [id, input.name, [...input.name][0].toUpperCase(), input.preset ?? null, input.demo ?? false]);
+      const created = await tx.query('insert into projects(id, name, icon, preset, demo, description) values ($1,$2,$3,$4,$5,$6) on conflict (id) do nothing returning id',
+        [id, input.name, input.icon ?? [...input.name][0].toUpperCase(), input.preset ?? null, input.demo ?? false, input.description ?? '']);
       if (!created.length) {
         const [p] = await tx.query<{ name: string; preset: string | null }>('select name, preset from projects where id = $1', [id]);
         if (p.name !== input.name || p.preset !== (input.preset ?? null)) throw new Fault(409, 'IDEMPOTENCY_MISMATCH', 'Этот requestId уже использован для другого проекта.');
@@ -155,13 +158,32 @@ export class Access {
       where m.project_id = $1 and m.removed_at is null order by m.role desc, m.created_at, m.id`, [projectId]);
     return { items: rows.map(r => ({ memberId: r.memberId, displayName: r.displayName, avatarUrl: null, role: r.role })), nextCursor: null };
   }
-  invite(ctx: Ctx, projectId: string, requestId: string) {
+  updateProject(ctx: Ctx, projectId: string, data: {name:string; description:string; icon:string}) {
+    return write(this.db, ctx, projectId, async (tx, me) => {
+      requireOwner(me);
+      await tx.query('update projects set name=$2, description=$3, icon=$4, updated_at=now() where id=$1', [projectId,data.name,data.description,data.icon]);
+      return {ok:true as const};
+    });
+  }
+  async seen(ctx:Ctx, projectId:string, seq:number) {
+    await this.db.query(`update memberships m set seen_seq=greatest(seen_seq, least(p.seq,$3)) from projects p
+      where m.project_id=p.id and p.id=$1 and m.user_id=$2 and m.removed_at is null`,[uuid(projectId),ctx.userId,seq]);
+    return {ok:true as const};
+  }
+  revokeShared(ctx:Ctx, projectId:string) {
+    return write(this.db,ctx,projectId,async (tx,me)=>{
+      requireOwner(me);
+      await tx.query('update invitations set revoked_at=now() where project_id=$1 and shared and revoked_at is null',[projectId]);
+      return {ok:true as const};
+    });
+  }
+  invite(ctx: Ctx, projectId: string, requestId: string, shared=false) {
     return write(this.db, ctx, projectId, async (tx, me) => {
       requireOwner(me);
       // Токен выводится серверным ключом: повтор запроса вернёт ту же ссылку, а в базе останется только хеш.
-      const token = createHmac('sha256', this.#key).update(JSON.stringify(['invite', projectId, me.memberId, requestId])).digest('base64url');
-      await tx.query(`insert into invitations(id, project_id, created_by, token_hash, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5)) on conflict (token_hash) do nothing`,
-        [randomUUID(), projectId, me.memberId, sha(token), LIMITS.inviteHours]);
+      const token = createHmac('sha256', this.#key).update(JSON.stringify([shared ? 'shared' : 'invite', projectId, me.memberId, requestId])).digest('base64url');
+      await tx.query(`insert into invitations(id, project_id, created_by, token_hash, expires_at, shared) values ($1,$2,$3,$4, now() + make_interval(hours => $5),$6) on conflict (token_hash) do nothing`,
+        [randomUUID(), projectId, me.memberId, sha(token), LIMITS.inviteHours, shared]);
       const [i] = await tx.query<{ id: string; expires_at: Date }>('select id, expires_at from invitations where token_hash = $1', [sha(token)]);
       return { inviteId: i.id, url: `${this.origin}/#invite=${token}`, expiresAt: iso(i.expires_at) };
     });
@@ -187,16 +209,16 @@ export class Access {
     const projectId = found.project_id;
     return this.db.transaction(async tx => {
       await tx.query('select id from projects where id = $1 for update', [projectId]);
-      const [i] = await tx.query(`select i.id, i.used_by, i.used_at, (i.revoked_at is null and i.expires_at > now() and m.removed_at is null) as valid
+      const [i] = await tx.query(`select i.id, i.shared, i.created_at, i.used_by, i.used_at, (i.revoked_at is null and i.expires_at > now() and m.removed_at is null) as valid
         from invitations i join memberships m on m.id = i.created_by where i.token_hash = $1`, [sha(token)]);
       const [mine] = await tx.query<{ id: string; removed_at: Date | null }>('select id, removed_at from memberships where project_id = $1 and user_id = $2', [projectId, ctx.userId]);
       // Действующий участник просто возвращается в проект и не тратит чужую ссылку.
       if (mine && !mine.removed_at) return { projectId, memberId: mine.id };
-      if (!i?.valid || i.used_at) throw gone();
+      if (!i?.valid || i.used_at || (mine?.removed_at && i.shared && mine.removed_at >= (i.created_at as Date))) throw gone();
       const memberId = mine?.id ?? randomUUID();
       if (mine) await tx.query(`update memberships set removed_at = null, role = 'member' where id = $1`, [memberId]);
       else await tx.query(`insert into memberships(id, project_id, user_id, role) values ($1,$2,$3,'member')`, [memberId, projectId, ctx.userId]);
-      await tx.query('update invitations set used_at = now(), used_by = $2 where id = $1', [i.id, ctx.userId]);
+      if (!i.shared) await tx.query('update invitations set used_at = now(), used_by = $2 where id = $1', [i.id, ctx.userId]);
       await emit(tx, { projectId, kind: 'member_joined', actorId: memberId, channel: ctx.channel });
       return { projectId, memberId };
     });

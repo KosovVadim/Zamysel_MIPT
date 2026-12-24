@@ -65,7 +65,7 @@ export class Graph {
     const views = await this.db.query<{ definition: ViewDef }>('select definition from views where project_id = $1 order by position', [projectId]);
     const skills = await this.db.query(`select id, title, fields->>'purpose' as purpose from objects where project_id = $1 and type = 'skill' and deleted_at is null order by title limit 50`, [projectId]);
     return {
-      projectId, name: p.name, demo: p.demo, preset: p.preset, selfMemberId: me.memberId, role: me.role,
+      projectId, name: p.name, icon:p.icon, description:p.description, demo: p.demo, preset: p.preset, selfMemberId: me.memberId, role: me.role,
       permissions: ['read', 'write', ...(me.role === 'owner' ? ['invite', 'manage_members', 'manage_schema', 'manage_skills', 'manage_sources'] : [])],
       schemaVersion: Math.max(...types.map(t => t.version)),
       types: types.map(t => ({ type: t.type, label: t.definition.label, description: t.definition.description, count: t.count, fields: Object.keys(t.definition.fields) })),

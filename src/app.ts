@@ -17,8 +17,8 @@ import { SocialSignIn, socialProviders, type SocialSignInConfig } from './social
 
 export type App = Awaited<ReturnType<typeof createApp>>;
 type Call = { ctx: Ctx; ip: string; p: Record<string, string>; q: any; b: any; traceId: string; session?: string; setCookie(token: string | null): void };
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
-const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
+const MIME: Record<string, string> = { '.webmanifest':'application/manifest+json', '.png':'image/png', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
+const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; manifest-src 'self'; worker-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 
 export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; log?: (e: Record<string, unknown>) => void; socialSignIn?: SocialSignInConfig; providerFetch?: typeof globalThis.fetch }) {
   const origin = new URL(o.publicUrl).origin, secure = origin.startsWith('https:'), log = o.log ?? (() => {});
@@ -45,6 +45,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /auth/logout': async ({ session, setCookie }) => { await access.closeSession(session); setCookie(null); return { ok: true }; },
     'GET /me': c => access.me(c.ctx.userId),
     'DELETE /me/connections/{id}': c => access.disconnect(c.ctx.userId, c.p.id),
+    'PUT /projects/{projectId}/appearance': c => access.updateProject(c.ctx,c.p.projectId,c.b),
+    'POST /projects/{projectId}/seen': c => access.seen(c.ctx,c.p.projectId,c.b.seq),
+    'POST /projects/{projectId}/revoke-shared': c => access.revokeShared(c.ctx,c.p.projectId),
     'GET /projects': c => access.listProjects(c.ctx.userId, c.q.cursor, c.q.limit),
     'POST /projects': c => createProject(c.ctx, c.b),
     'GET /projects/{projectId}/manifest': c => graph.manifest(c.ctx, c.p.projectId),
@@ -53,7 +56,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'PUT /projects/{projectId}/trusted-sources': c => access.setTrustedSources(c.ctx, c.p.projectId, c.b.sources),
     'GET /projects/{projectId}/members': c => access.members(c.ctx, c.p.projectId),
     'DELETE /projects/{projectId}/members/{id}': c => access.removeMember(c.ctx, c.p.projectId, c.p.id),
-    'POST /projects/{projectId}/invites': c => access.invite(c.ctx, c.p.projectId, c.b.requestId),
+    'POST /projects/{projectId}/invites': c => access.invite(c.ctx, c.p.projectId, c.b.requestId, c.b.shared),
     'DELETE /projects/{projectId}/invites/{id}': c => access.revokeInvite(c.ctx, c.p.projectId, c.p.id),
     'POST /invites/preview': c => access.previewInvite(c.b.token),
     'POST /invites/accept': c => access.acceptInvite(c.ctx, c.b.token),

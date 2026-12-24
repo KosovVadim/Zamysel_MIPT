@@ -637,6 +637,301 @@
     }
    }
   },
+  "/projects/{projectId}/appearance": {
+   "put": {
+    "summary": "Изменить проект",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+         },
+         "description": {
+          "type": "string",
+          "maxLength": 2000
+         },
+         "icon": {
+          "type": "string",
+          "pattern": "^[0-9][0-4]$"
+         }
+        },
+        "required": [
+         "name",
+         "description",
+         "icon"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/seen": {
+   "post": {
+    "summary": "Прочитать события",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+         }
+        },
+        "required": [
+         "seq"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/revoke-shared": {
+   "post": {
+    "summary": "Отозвать все общие ссылки",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects": {
    "get": {
     "summary": "Доступные проекты",
@@ -671,6 +966,21 @@
            "items": {
             "type": "object",
             "properties": {
+             "description": {
+              "type": "string"
+             },
+             "people": {
+              "type": "number"
+             },
+             "tasks": {
+              "type": "number"
+             },
+             "seq": {
+              "type": "number"
+             },
+             "unread": {
+              "type": "number"
+             },
              "id": {
               "type": "string",
               "minLength": 1,
@@ -786,6 +1096,14 @@
           "minLength": 1,
           "maxLength": 120
          },
+         "description": {
+          "type": "string",
+          "maxLength": 2000
+         },
+         "icon": {
+          "type": "string",
+          "pattern": "^[0-9][0-4]$"
+         },
          "preset": {
           "type": "string",
           "enum": [
@@ -816,6 +1134,21 @@
         "schema": {
          "type": "object",
          "properties": {
+          "description": {
+           "type": "string"
+          },
+          "people": {
+           "type": "number"
+          },
+          "tasks": {
+           "type": "number"
+          },
+          "seq": {
+           "type": "number"
+          },
+          "unread": {
+           "type": "number"
+          },
           "id": {
            "type": "string",
            "minLength": 1,
@@ -928,6 +1261,12 @@
            "type": "string",
            "minLength": 1,
            "maxLength": 64
+          },
+          "icon": {
+           "type": "string"
+          },
+          "description": {
+           "type": "string"
           },
           "name": {
            "type": "string"
@@ -2049,7 +2388,7 @@
   },
   "/projects/{projectId}/invites": {
    "post": {
-    "summary": "Создать одноразовую ссылку (владелец)",
+    "summary": "Создать приглашение (владелец)",
     "parameters": [
      {
       "name": "projectId",
@@ -2072,6 +2411,9 @@
           "minLength": 1,
           "maxLength": 100,
           "description": "Ключ повтора. Повтор с тем же ключом и телом вернёт прежний результат."
+         },
+         "shared": {
+          "type": "boolean"
          }
         },
         "required": [

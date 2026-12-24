@@ -216,3 +216,24 @@ test('A11: отзыв доступа закрывает всё сразу и з�
   // Возвращение по новой ссылке сохраняет прежнего участника.
   assert.equal((await t.access.acceptInvite(t.boris, await t.token())).memberId, t.borisId);
 });
+
+test('Общая ссылка, права, счётчики и отзыв', async () => {
+  const { access, anna, boris, stranger } = t;
+  const data = { name: 'Рабочая группа', description: 'Описание', icon: '23' };
+  const { id } = await access.createProject(anna, { ...data, requestId: randomUUID() });
+  const { url } = await access.invite(anna, id, randomUUID(), true);
+  const token = new URL(url).hash.slice(8);
+  const member = await access.acceptInvite(boris, token);
+  await access.acceptInvite(stranger, token);
+  await assert.rejects(access.updateProject(boris, id, data), code('FORBIDDEN'));
+  const item = (await access.listProjects(anna.userId)).items.find(p => p.id === id)!;
+  assert.equal(item.people, 3);
+  assert.equal(item.icon, '23');
+  assert.equal(item.description, data.description);
+  await access.seen(anna, id, Number(item.seq));
+  assert.equal((await access.listProjects(anna.userId)).items.find(p => p.id === id)?.unread, 0);
+  await access.removeMember(anna, id, member.memberId);
+  await assert.rejects(access.acceptInvite(boris, token));
+  await access.revokeShared(anna, id);
+  await assert.rejects(access.previewInvite(token));
+});

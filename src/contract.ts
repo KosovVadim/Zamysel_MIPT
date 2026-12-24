@@ -88,11 +88,12 @@ export const viewDef = z.object({ id: z.string(), title: z.string(), layout: z.e
 export type ViewDef = z.infer<typeof viewDef>;
 const schemaResponse = typeDef.extend({ type: z.string(), version: z.number().int() });
 const role = z.enum(['owner', 'member']);
-const project = z.object({ id, name: z.string(), icon: z.string(), updatedAt: time, role, demo: z.boolean() });
+const appearance = { name:z.string().trim().min(1).max(120), description:z.string().max(2000), icon:z.string().regex(/^[0-9][0-4]$/) };
+const project = z.object({ description:z.string().optional(), people:z.number().optional(), tasks:z.number().optional(), seq:z.number().optional(), unread:z.number().optional(), id, name: z.string(), icon: z.string(), updatedAt: time, role, demo: z.boolean() });
 const member = z.object({ memberId: id, displayName: z.string(), avatarUrl: z.string().nullable(), role });
 const invite = z.object({ inviteId: id, url: z.string(), expiresAt: time });
 export const manifest = z.object({
-  projectId: id, name: z.string(), demo: z.boolean(), preset: z.string().nullable(), selfMemberId: id, role, permissions: z.array(z.string()),
+  projectId: id, icon:z.string().optional(), description:z.string().optional(), name: z.string(), demo: z.boolean(), preset: z.string().nullable(), selfMemberId: id, role, permissions: z.array(z.string()),
   schemaVersion: z.number().int(), types: z.array(z.object({ type: z.string(), label: z.string(), description: z.string(), count: z.number(), fields: z.array(z.string()) })),
   views: z.array(viewDef), skills: z.array(z.object({ id, title: z.string(), purpose: z.string().nullable() })),
   trustedSources: z.array(z.string()), operations: z.array(z.string()), limits: z.record(z.string(), z.number()), cursor: z.string(),
@@ -142,16 +143,19 @@ export const endpoints = {
   'GET /me': { summary: 'Текущий человек и подключённые клиенты', response: z.object({ user, mcpUrl: z.string(),
     connections: z.array(z.object({ id, name: z.string(), createdAt: time, lastUsedAt: time.nullable() })) }) },
   'DELETE /me/connections/{id}': { summary: 'Отключить MCP-клиент', response: ok },
+  [`PUT ${P}/appearance`]: { summary:'Изменить проект',body:z.strictObject(appearance),response:ok },
+  [`POST ${P}/seen`]: { summary:'Прочитать события',body:z.strictObject({seq:z.number().int().min(0).max(2147483647)}),response:ok },
+  [`POST ${P}/revoke-shared`]: { summary:'Отозвать все общие ссылки',response:ok },
   'GET /projects': { summary: 'Доступные проекты', query: z.strictObject({ cursor: cursor.optional(), limit: limit.optional() }),
     response: z.object({ items: z.array(project), nextCursor: z.string().nullable() }) },
-  'POST /projects': { summary: 'Создать проект', body: z.strictObject({ name: z.string().trim().min(1).max(120), preset: z.enum(['osp']).optional(), requestId }), response: project },
+  'POST /projects': { summary: 'Создать проект', body: z.strictObject({ name: appearance.name, description:appearance.description.optional(), icon:appearance.icon.optional(), preset: z.enum(['osp']).optional(), requestId }), response: project },
   [`GET ${P}/manifest`]: { summary: 'Краткая карта проекта', response: manifest },
   [`GET ${P}/schema/{type}`]: { summary: 'Описание типа', response: schemaResponse },
   [`PUT ${P}/schema/{type}`]: { summary: 'Расширить тип: новые поля, варианты и связи (владелец)', body: typeDef, response: schemaResponse },
   [`PUT ${P}/trusted-sources`]: { summary: 'Задать доверенные источники (владелец)', body: z.strictObject({ sources: z.array(z.string().trim().min(1).max(120)).max(50) }), response: ok },
   [`GET ${P}/members`]: { summary: 'Участники', response: z.object({ items: z.array(member), nextCursor: z.null() }) },
   [`DELETE ${P}/members/{id}`]: { summary: 'Отозвать доступ (владелец)', response: ok },
-  [`POST ${P}/invites`]: { summary: 'Создать одноразовую ссылку (владелец)', body: z.strictObject({ requestId }), response: invite },
+  [`POST ${P}/invites`]: { summary: 'Создать приглашение (владелец)', body: z.strictObject({ requestId, shared:z.boolean().optional() }), response: invite },
   [`DELETE ${P}/invites/{id}`]: { summary: 'Отозвать ссылку (владелец)', response: ok },
   'POST /invites/preview': { summary: 'Посмотреть приглашение, не расходуя его', public: true, body: z.strictObject({ token: z.string().max(200) }),
     response: z.object({ projectName: z.string(), invitedBy: z.string(), expiresAt: time }) },
