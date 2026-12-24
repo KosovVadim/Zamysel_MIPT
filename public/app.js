@@ -1,7 +1,11 @@
 import { api, ApiError, avatar, busy, copy, day, failure, h, icon, iconButton, initials, isPast, markdown, moment, newId, notice, outLink, plural, size, skeleton, toast, tone } from '/ui.js';
 
+import { fleet } from '/nodes.js';
+const nodePanel = p => p.fleet ??= fleet(p, { call, mutate, sheet, back, edit, openObject, pull, keyer });
+const mark = () => h('img', { src: '/mark.svg', alt: '', width: 30, height: 30 });
+
 const root = document.getElementById('app');
-const PLURAL = { note: 'Заметки', task: 'Задачи', file: 'Файлы', startup: 'Стартапы', expert: 'Эксперты', program: 'Программы', skill: 'Навыки' };
+const PLURAL = { node: 'Ноды', node_template: 'Шаблоны', shared_context: 'Общий контекст', note: 'Заметки', task: 'Задачи', file: 'Файлы', startup: 'Стартапы', expert: 'Эксперты', program: 'Программы', skill: 'Навыки' };
 const CHANNEL = { mcp: 'через ассистента', web: '', system: 'система' };
 let me = null;
 
@@ -130,7 +134,7 @@ function home() {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Разделы' });
   const select = tab => {
     const [title, , show] = tabs[tab];
-    bar.replaceChildren(heading(title), tab === 'projects' ? iconButton('search', 'Поиск по всем проектам', globalSearch) : '');
+    bar.replaceChildren(h('div', { class: 'brand' }, mark(), heading(title)), tab === 'projects' ? iconButton('search', 'Поиск по всем проектам', globalSearch) : '');
     const button = t => h('button', { type: 'button', 'aria-current': t === tab && 'page', onclick: () => select(t) }, icon(tabs[t][1]), tabs[t][0]);
     nav.replaceChildren(button('projects'), h('span', { 'aria-hidden': 'true' }), button('settings'));
     refreshHome = tab === 'projects' ? () => show(body) : () => {};
@@ -194,7 +198,7 @@ function searcher(out, input, scope, show) {
   };
   return { run, later: () => { clearTimeout(timer); timer = setTimeout(run, 300); }, stop: () => { turn++; clearTimeout(timer); out.replaceChildren(); } };
 }
-const PLURAL_ONE = { note: 'Заметка', task: 'Задача', file: 'Файл', startup: 'Стартап', expert: 'Эксперт', program: 'Программа', skill: 'Навык' };
+const PLURAL_ONE = { node: 'Нода', node_template: 'Шаблон', shared_context: 'Общий контекст', note: 'Заметка', task: 'Задача', file: 'Файл', startup: 'Стартап', expert: 'Эксперт', program: 'Программа', skill: 'Навык' };
 function globalSearch() {
   const input = h('input', { type: 'search', placeholder: 'Искать во всех проектах', 'aria-label': 'Искать во всех проектах', enterkeyhint: 'search', autocomplete: 'off', maxlength: 1000 }), out = h('main', { class: 'scroll' });
   const s = searcher(out, input, null, { request: q => api('POST', '/query', q) });
@@ -223,7 +227,10 @@ function openProject(id, depth) {
   };
   input.addEventListener('input', typed);
   const middle = h('div', { class: 'scroll middle' }, scroll, found);
-  const el = screen(h('header', { class: 'bar' }, iconButton('back', 'К проектам', () => back(results ? 2 : 1)), switcher, iconButton('history', 'История проекта', () => activity(p))), people, middle,
+  const tabs = h('nav', { class: 'project-tabs', 'aria-label': 'Представления проекта' });
+  const brand = h('button', { type:'button', class:'brand', onclick: () => back(results ? 2 : 1) }, mark(), h('span', {}, 'Замысел'));
+  const el = screen(h('div', { class: 'workspace-header' },
+    h('header', { class: 'bar' }, iconButton('back', 'К проектам', () => back(results ? 2 : 1)), switcher, brand, tabs, people, iconButton('history', 'История проекта', () => activity(p)))), middle,
     h('div', { class: 'ask' }, h('form', { role: 'search', onsubmit: e => { e.preventDefault(); if (input.value.trim()) { s.run(); input.blur(); } } }, icon('search'), input, clear)));
 
   let view, state = [];
@@ -236,7 +243,11 @@ function openProject(id, depth) {
     menu.replaceChildren(...p.manifest.views.map(v => h('button', { type: 'button', class: 'row', 'aria-current': v.id === view.id && 'true', onclick: async () => { await back(); choose(v); } }, h('span', {}, v.title), v.id === view.id && icon('check'))));
     menu.querySelector('[aria-current]').focus();
   }
-  function choose(v) { view = v; localStorage.setItem(`view:${p.id}`, v.id); title.textContent = v.title; document.title = `${v.title} · ${p.manifest.name}`; state = []; scroll.scrollTop = 0; body.replaceChildren(h('div', { class: 'column' }, skeleton())); show(); }
+  function choose(v) {
+    p.fleet?.cancel();
+    tabs.replaceChildren(...p.manifest.views.map(tab => h('button', { type: 'button', 'aria-current': v.id === tab.id && 'page',
+      onclick: async () => { if (results) await back(); choose(tab); } }, icon(({ wiki: 'note', tasks: 'task', nodes: 'node', startups: 'startup', experts: 'expert', kanban: 'grid' })[tab.id]), tab.title)));
+    view = v; localStorage.setItem(`view:${p.id}`, v.id); title.textContent = v.title; document.title = `${v.title} · ${p.manifest.name}`; state = []; scroll.scrollTop = 0; body.replaceChildren(h('div', { class: 'column' }, skeleton())); show(); }
 
   // Канбан читает каждую колонку отдельно, поэтому длинная колонка не вытесняет соседние.
   const parts = async () => {
@@ -246,6 +257,7 @@ function openProject(id, depth) {
   const fetchPart = async (part, limit, cursor) => call(p, 'POST', '/query', { mode: 'list', projectId: p.id, view: view.id, limit, ...(part.filters ? { filters: part.filters } : {}), ...(cursor ? { cursor } : {}) });
   async function show() {
     const asked = view;
+    if (asked.id === 'nodes') return nodePanel(p).render(body);
     try {
       const next = await Promise.all((await parts()).map(async (part, i) => ({ ...part, ...await fetchPart(part, Math.min(100, Math.max(20, state[i]?.items.length ?? 0))) })));
       if (asked !== view) return; // представление уже сменили
@@ -268,10 +280,11 @@ function openProject(id, depth) {
   }
   async function start() {
     body.replaceChildren(h('div', { class: 'column' }, skeleton()));
-    try { await load(p); p.showPeople(); const saved = localStorage.getItem(`view:${p.id}`), views = p.manifest.views; choose(views.find(v => v.id === saved) ?? views[0]); }
+    try { await load(p); p.showPeople(); brand.lastChild.textContent = p.manifest.name; brand.title = p.manifest.name;
+      const saved = localStorage.getItem(`view:${p.id}`) ?? (matchMedia('(min-width: 62rem)').matches ? 'nodes' : 'wiki'), views = p.manifest.views; choose(views.find(v => v.id === saved) ?? views[0]); }
     catch (e) { if (e.code !== 'GONE') body.replaceChildren(h('div', { class: 'column' }, failure(e, start))); }
   }
-  const layer = { el, project: p, onChanges: changed => { if (view && (!changed || [...changed.values()].some(c => view.types.includes(c.type)))) return show(); }, onClose: () => { s.stop(); document.title = 'Физтех.Замысел'; } };
+  const layer = { el, project: p, onChanges: changed => { if (view && (view.id === 'nodes' || !changed || [...changed.values()].some(c => view.types.includes(c.type)))) return show(); }, onClose: () => { p.fleet?.cancel(); s.stop(); document.title = 'Физтех.Замысел'; } };
   if (depth) mount(layer, depth); else open(layer, `#/p/${id}`);
   start(); if (p.cursor) pull(p, true);
 }
@@ -354,7 +367,8 @@ function openObject(p, id, depth) {
     return h('section', { class: 'quick form' }, h('div', { class: 'choices', role: 'group', 'aria-label': status.label }, status.options.map(x => h('button', { type: 'button', class: 'choice', 'aria-pressed': String(o.fields.status === x.value), onclick: e => { if (o.fields.status !== x.value) save({ status: x.value }, e.currentTarget, error); } }, icon(x.value), x.label))), h('label', {}, who.label, select), error);
   }
   function linkContext() {
-    const input = h('input', { type: 'search', 'aria-label': 'Найти контекст задачи', maxlength: 1000, required: true });
+    const relation = o.type === 'task' ? 'about' : 'context';
+    const input = h('input', { type: 'search', 'aria-label': o.type === 'task' ? 'Найти контекст задачи' : 'Найти материал', maxlength: 1000, required: true });
     const results = h('div', { 'aria-live': 'polite' }), error = h('p', { class: 'error', role: 'alert' });
     const search = h('button', { type: 'submit', class: 'btn' }, 'Найти');
     let active = true;
@@ -367,11 +381,11 @@ function openObject(p, id, depth) {
         results.replaceChildren(skeleton(2));
         const found = await call(p, 'POST', '/query', { mode: 'search', projectId: p.id, text, limit: 10 });
         if (!active) return;
-        const linked = new Set(o.links.filter(link => link.relation === 'about').map(link => link.toId));
+        const linked = new Set(o.links.filter(link => link.relation === relation).map(link => link.toId));
         const items = found.items.filter(item => item.id !== id && !linked.has(item.id));
         results.replaceChildren(items.length ? h('ul', { class: 'list' }, items.map(item =>
           h('li', {}, h('button', { type: 'button', class: 'row', onclick: e => busy(e.currentTarget, async () => {
-            await mutate(p, { op: 'link', objectId: id, baseVersion: o.version, relation: 'about', toId: item.id });
+            await mutate(p, { op: 'link', objectId: id, baseVersion: o.version, relation, toId: item.id });
             if (active) await back();
             await show();
             pull(p);
@@ -385,10 +399,13 @@ function openObject(p, id, depth) {
   function handoff() {
     const url = target => new URL(`#/p/${p.id}/o/${target}`, location.href).href;
     const links = o.links.filter(link => link.relation === 'about');
+    const node = o.links.find(l => l.relation === 'routed_to');
     const lines = [
       o.title, url(o.id),
       `Статус: ${STATUS[o.fields.status] ?? o.fields.status}`,
       `Исполнитель: ${person(p, o.fields.assigneeId)?.displayName ?? (o.fields.assigneeId ? 'Бывший участник' : 'Не назначен')}`,
+      node && `Нода: ${node.title} — ${url(node.toId)}`,
+      o.fields.result && `Результат: ${o.fields.result}`,
       o.fields.dueDate && `Срок: ${day(o.fields.dueDate)}`,
       links.length && ['\nКонтекст', ...links.map(link => `• ${link.title} — ${url(link.toId)}`)].join('\n'),
     ];
@@ -403,17 +420,24 @@ function openObject(p, id, depth) {
   }
   function paint() {
     const isTask = o.type === 'task', skip = isTask ? ['status', 'assigneeId'] : o.file ? ['mime', 'size'] : [];
-    const groups = {};
+    const groups = Object.create(null);
+    const extra = nodePanel(p).controls(o);
+    const unlink = l => !editBtn.hidden && l.toId && ['about','context'].includes(l.relation) &&
+      iconButton('close', 'Убрать связь с «' + l.title + '»', e => busy(e.currentTarget, async () => {
+        await mutate(p, { op:'unlink', objectId:id, baseVersion:o.version, relation:l.relation, toId:l.id });
+        await show(); pull(p);
+      }));
     for (const l of o.links) (groups[def.relations[l.relation]?.label ?? l.relation] ??= []).push({ id: l.toId, ...l });
     for (const l of o.incoming) (groups[PLURAL[l.type] ?? typeLabel(p, l.type)] ??= []).push({ id: l.fromId, ...l });
     const name = el => el.getAttribute('aria-label') ?? el.getAttribute('href') ?? el.textContent, focus = body.contains(document.activeElement) && name(document.activeElement);
     body.replaceChildren(h('h1', {}, o.title), ...o.sources.map(source), isTask ? quick() : '',
       ...Object.entries(def.fields).filter(([k]) => !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '').map(([k, f]) => h('section', {}, h('h2', {}, f.label), value(p, f, o.fields[k]))),
       o.file ? filePart(p, o, pages, () => alive) : '',
-      isTask && h('div', { class: 'actions' },
-        !editBtn.hidden && def.relations.about && h('button', { type: 'button', class: 'btn', onclick: linkContext }, 'Связать с контекстом'),
-        h('button', { type: 'button', class: 'btn', onclick: handoff }, 'Передать задачу')),
-      ...Object.entries(groups).map(([label, items]) => h('section', {}, h('h2', {}, label), h('ul', { class: 'list' }, items.map(l => h('li', {}, h('a', { class: 'row', href: `#/p/${p.id}/o/${l.id}`, onclick: go(() => openObject(p, l.id)) }, icon(l.type), h('div', {}, h('strong', {}, l.title)))))))),
+      (isTask || def.relations.context || extra.length) && h('div', { class: 'actions' },
+        extra,
+        !editBtn.hidden && (def.relations.about || def.relations.context) && h('button', { type: 'button', class: 'btn', onclick: linkContext }, 'Связать с контекстом'),
+        isTask && h('button', { type: 'button', class: 'btn', onclick: handoff }, 'Передать задачу')),
+      ...Object.entries(groups).map(([label, items]) => h('section', {}, h('h2', {}, label), h('ul', { class: 'list' }, items.map(l => h('li', {class:'linked'}, h('a', { class: 'row', href: `#/p/${p.id}/o/${l.id}`, onclick: go(() => openObject(p, l.id)) }, icon(l.type), h('div', {}, h('strong', {}, l.title))), unlink(l)))))),
       h('section', {}, h('p', { class: 'meta' }, `Обновлено ${moment(o.updatedAt)}${person(p, o.updatedBy) ? ` · ${person(p, o.updatedBy).displayName}` : ''}`), h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => activity(p, o) }, icon('history'), 'История'),
         !editBtn.hidden && h('button', { type: 'button', class: 'btn danger', onclick: () => confirmSheet(`Удалить «${o.title}»?`, 'Объект исчезнет у всех участников. Запись об удалении останется в истории.', 'Удалить', async () => { await mutate(p, { op: 'delete', objectId: id, baseVersion: o.version }); await back(2); toast('Удалено'); pull(p); }) }, 'Удалить'))));
     if (focus) [...body.querySelectorAll('button, select, a')].find(el => name(el) === focus)?.focus({ preventScroll: true });
@@ -460,7 +484,7 @@ function filePart(p, o, pages, alive) {
 function chooseType(p, types) {
   sheet('Что добавить?', h('ul', { class: 'list' }, types.map(t => h('li', {}, h('button', { type: 'button', class: 'row', onclick: async () => { await back(); if (t === 'file') upload(p); else edit(p, t); } }, icon(t), h('div', {}, h('strong', {}, typeLabel(p, t)), h('p', {}, p.manifest.types.find(x => x.type === t)?.description)))))));
 }
-async function edit(p, type, o, def) {
+async function edit(p, type, o, def, initial = {}) {
   try { def ??= await schema(p, type); } catch (e) { if (e.code !== 'GONE') toast(e.message); return; }
   const key = `draft:${p.id}:${o?.id ?? type}`, saved = JSON.parse(sessionStorage.getItem(key) ?? 'null'), draft = saved && Object.keys(saved.values).length ? saved : null, base = { title: o?.title ?? '', ...(o?.fields ?? {}) }, controls = {}, disputes = {};
   let version = draft?.version ?? o?.version; const requestKey = keyer();
@@ -480,7 +504,7 @@ async function edit(p, type, o, def) {
   };
   const rows = Object.entries(fields).filter(([, f]) => !f.readOnly).map(([k, f]) => {
     const c = controls[k] = control(k, f);
-    write(f, c, draft && k in draft.values ? draft.values[k] : base[k] ?? (o ? null : f.default));
+    write(f, c, draft && k in draft.values ? draft.values[k] : (k in base && (o || base[k])) ? base[k] : o ? null : initial[k] ?? f.default);
     disputes[k] = h('div', { class: 'dispute', hidden: true });
     return h('div', { class: 'field' }, h('label', {}, f.label, c), f.description && h('small', {}, f.description), disputes[k]);
   });
@@ -529,7 +553,7 @@ function upload(p) {
 }
 
 // ---------- Вход, приглашение, подключение клиента ----------
-const gate = (title, ...kids) => { stack.length = 0; const t = heading(title); root.replaceChildren(h('div', { class: 'screen' }, h('main', { class: 'scroll' }, h('div', { class: 'gate' }, t, kids)))); t.focus(); };
+const gate = (title, ...kids) => { stack.length = 0; const t = heading(title); root.replaceChildren(h('div', { class: 'screen' }, h('main', { class: 'scroll' }, h('div', { class: 'gate' }, mark(), t, kids)))); t.focus(); };
 function credentials(token, done) {
   let fresh = !!token;
   const box = h('div', {}), field = (label, name, a, hint) => h('label', {}, label, h('input', { class: 'input', name, required: true, ...a }), hint && h('small', {}, hint));

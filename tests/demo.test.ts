@@ -17,7 +17,7 @@ test('A01: повторное наполнение без дублей, сбро
     const count = async () => (await db.query(`select (select count(*)::int from users) u, (select count(*)::int from projects) p, (select count(*)::int from objects) o, (select count(*)::int from memberships) m, (select count(*)::int from events) e`))[0];
     const first = await seedDemo(app, dir), one = await count(), accounts = await readFile(first.accountsFile, 'utf8');
     const kinds = Object.fromEntries((await db.query<{ type: string; n: number }>('select type, count(*)::int as n from objects where project_id = $1 group by type', [first.projectId])).map(r => [r.type, r.n]));
-    assert.deepEqual(kinds, { expert: 3, file: 1, note: 1, program: 2, skill: 2, startup: 2, task: 4 });
+    assert.deepEqual(kinds, { expert: 3, file: 1, node: 3, shared_context: 1, note: 1, program: 2, skill: 2, startup: 2, task: 4 });
     assert.equal(new Set((await db.query(`select fields->>'status' as s from objects where type = 'task' and project_id = $1`, [first.projectId])).map(r => r.s)).size, 4, 'задачи всех статусов');
     // Правка пользователя переживает повторное наполнение.
     const [t] = (await app.graph.list(first.ctx.anna, { mode: 'list', projectId: first.projectId, view: 'tasks' })).items;

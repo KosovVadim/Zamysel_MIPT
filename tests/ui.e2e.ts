@@ -61,6 +61,56 @@ async function sound(page: Page, where: string) {
 }
 
 describe('интерфейс', { concurrency: 4 }, () => {
+  test('панель нод, шаблон, общая память, материалы и назначение задачи', async () => {
+    const w = await world();
+    try {
+      const { page, errors } = await phone(w, 'anna', 1366, 920);
+      await page.click('.tile:has-text("ОСП МФТИ")');
+      await page.waitForSelector('.machine');
+      await page.click('button:text-is("Новая нода")');
+      await page.click('.sheet button:has-text("Веб-разработка")');
+      await page.waitForSelector('form.column [name=title]');
+      assert.equal(await page.inputValue('form.column [name=agent]'), 'Codex');
+      await page.fill('form.column [name=title]', 'Фронтенд');
+      await page.fill('form.column [name=memory]', 'Дизайн согласован');
+      await page.click('form.column button:text-is("Создать")');
+      await page.waitForSelector('.card h1:text-is("Фронтенд")');
+      await page.click('button:text-is("Связать с контекстом")');
+      await page.fill('[aria-label="Найти материал"]', 'Мария Орлова');
+      await page.click('[role=dialog] button:text-is("Найти")');
+      await page.click('[role=dialog] button:has-text("Мария Орлова")');
+      await page.waitForSelector('.card a:has-text("Мария Орлова")');
+      await page.click('.card button:text-is("Контекст ноды")');
+      await page.waitForSelector('.sheet[aria-label="Контекст ноды"] button:has-text("Правила работы ОСП")');
+      assert.match(await page.innerText('.sheet[aria-label="Контекст ноды"]'), /Мария Орлова/);
+      assert.match(await page.innerText('.sheet[aria-label="Контекст ноды"]'), /Дизайн согласован/);
+      await back(page);
+      await page.click('.card [aria-label^="Убрать связь"]');
+      await page.waitForSelector('.card a:has-text("Мария Орлова")', {state:'detached'});
+      await page.click('button:text-is("Сохранить как шаблон")');
+      await page.fill('form.column [name=title]', 'Профиль команды');
+      await page.click('form.column button:text-is("Создать")');
+      await page.waitForSelector('.card h1:text-is("Профиль команды")');
+      assert.doesNotMatch(await page.locator('.card').last().innerText(), /Дизайн согласован/);
+      await back(page); await back(page);
+      await page.click('.job-line button:text-is("Назначить")');
+      await page.click('.sheet button:has-text("Фронтенд")');
+      await page.waitForSelector('.job-line:has-text("Фронтенд")');
+      await page.reload();
+      await page.waitForSelector('.job-line:has-text("Фронтенд")');
+      await page.setViewportSize({ width: 360, height: 760 });
+      await sound(page, 'ноды');
+      await page.click('.machine:has-text("Фронтенд")');
+      await page.waitForSelector('.card h1:text-is("Фронтенд")');
+      await page.click('.card button:text-is("На паузу")');
+      await page.waitForSelector('.card button:text-is("Возобновить")');
+      await back(page);
+      await page.selectOption('[aria-label="Статус ноды"]','paused');
+      assert.equal(await page.locator('.machine').count(),2);
+      assert.deepEqual(errors, []);
+    } finally { await w.stop(); }
+  });
+
   test('связанный контекст задачи сохраняется и попадает в сводку для коллеги', async () => {
     const w = await world();
     try {

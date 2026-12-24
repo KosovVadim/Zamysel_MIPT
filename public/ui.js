@@ -12,6 +12,10 @@ export function h(tag, props = {}, ...kids) {
 }
 
 const PATHS = {
+  node: 'M4 3h16v7H4zM4 14h16v7H4zM7 6.5h.2M7 17.5h.2M12 10v4',
+  shared_context: 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0M3 6v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
+  node_template: 'M4 4h16v16H4zM4 10h16M10 10v10',
+  route: 'M4 6h12a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h12M16 14l4 4-4 4',
   back: 'M15 5l-7 7 7 7', chevron: 'M7 10l5 5 5-5', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5',
   search: 'M11 4.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13M16 16l4 4', history: 'M4 5v5h5M4.6 10a8 8 0 1 1-.4 4M12 8v4.5l3 2',
   grid: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z', settings: 'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5M9 13.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5',

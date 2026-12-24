@@ -10,6 +10,7 @@ import type { Embedder } from './embeddings.ts';
 import { Files } from './files.ts';
 import { Graph } from './graph.ts';
 import { createMcp } from './mcp.ts';
+import { nodeList, queue, nodeContext } from './nodes.ts';
 import { OAuth } from './oauth.ts';
 import { Search } from './search.ts';
 
@@ -50,6 +51,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /invites/preview': c => access.previewInvite(c.b.token),
     'POST /invites/accept': c => access.acceptInvite(c.ctx, c.b.token),
     'POST /query': c => c.b.mode === 'search' ? search.search(c.ctx, c.b) : graph.list(c.ctx, c.b),
+    'GET /projects/{projectId}/nodes': c => nodeList(o.db, c.ctx, c.p.projectId, c.q),
+    'GET /projects/{projectId}/queue': c => queue(o.db, c.ctx, c.p.projectId, c.q),
+    'GET /projects/{projectId}/nodes/{id}/context': c => nodeContext(o.db, c.ctx, c.p.projectId, c.p.id, c.q),
     'GET /projects/{projectId}/objects/{id}': c => graph.get(c.ctx, c.p.projectId, c.p.id),
     'POST /projects/{projectId}/mutations': c => graph.mutate(c.ctx, c.p.projectId, c.b.operations, c.traceId),
     'POST /projects/{projectId}/sync': c => graph.sync(c.ctx, c.p.projectId, c.b.cursor, c.b.filters, c.b.limit),

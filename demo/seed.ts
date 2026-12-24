@@ -18,6 +18,10 @@ const items = (annaId: string, borisId: string): Item[] => [
   { key: 'startup-sensor', type: 'startup', title: 'БиоСенсор', fields: { stage: 'MVP', request: 'Найти первых заказчиков среди частных лабораторий', description: 'Портативный прибор для экспресс-анализа крови. Есть работающий MVP, испытания прошли в двух лабораториях.' }, links: [['applies_to', 'demo-program-market']] },
   { key: 'startup-weld', type: 'startup', title: 'ШовКонтроль', fields: { stage: 'Идея', request: 'Собрать прототип и оценить качество распознавания дефектов', description: 'Камера и нейросеть находят дефекты сварных швов на производстве.' }, links: [['advised_by', 'expert-ml'], ['applies_to', 'demo-program-start']] },
   { key: 'note-process', type: 'note', title: 'Как мы ведём команды', fields: { summary: 'Порядок работы от первой встречи до передачи эксперту', body: '# Первая встреча\nФиксируем стадию, запрос и ограничения команды в карточке стартапа.\n\n# Подбор программы\nСверяем аудиторию, условия и срок. В ответе всегда даём ссылку на источник и дату проверки.\n\n# Передача эксперту\nСвязываем стартап с экспертом и ставим одну задачу с исполнителем. Новую переписку не заводим.' }, links: [['mentions', 'demo-program-start'], ['mentions', 'demo-program-market']] },
+  { key: 'shared', type: 'shared_context', title: 'Правила работы ОСП', fields: { body: 'Проверяйте актуальность записей. Сохраняйте итог в задаче и указывайте источник.' }, links: [['context', 'note-process']] },
+  { key: 'node-program', type: 'node', title: 'Аналитик программ', fields: { agent: 'Claude Code', tools: ['MCP', 'PDF'], keywords: ['условия', 'сроки'], purpose: 'Сверяет условия и сроки заявок' }, links: [['context', 'demo-program-market']] },
+  { key: 'node-data', type: 'node', title: 'Аналитик данных', fields: { agent: 'Codex', tools: ['Python', 'SQL'], keywords: ['дефектов', 'метрики'], purpose: 'Проверяет выборки и метрики' }, links: [['context', 'startup-weld'], ['context', 'expert-ml']] },
+  { key: 'node-general', type: 'node', title: 'Координатор', fields: { agent: 'MCP', tools: ['Поиск'], purpose: 'Ведёт очередь команды', state: 'paused' } },
   { key: 'task-terms', type: 'task', title: 'Проверить условия «Выхода к заказчику» для БиоСенсора', fields: { status: 'doing', assigneeId: annaId, dueDate: '2027-01-12', description: 'Нужно подтвердить, что письма от лабораторий подходят под требования.' }, links: [['about', 'startup-sensor'], ['about', 'demo-program-market']] },
   { key: 'task-metrics', type: 'task', title: 'Собрать примеры дефектов для ШовКонтроля', fields: { status: 'todo', assigneeId: borisId, dueDate: '2027-01-20' }, links: [['about', 'startup-weld']] },
   { key: 'task-legal', type: 'task', title: 'Получить согласие университета на патент', fields: { status: 'blocked', assigneeId: borisId, description: 'Ждём ответа юридического отдела.' }, links: [['about', 'startup-sensor'], ['about', 'expert-ip']] },
@@ -56,6 +60,16 @@ export async function seedDemo(app: App, dataDir: string) {
       links: i.links?.map(([relation, key]) => ({ relation, toId: ids.get(key) })), sources: [{ source: SOURCE, externalId: i.key, fetchedAt: FETCHED }] } })], 'demo');
     if (!r.ok) throw new Error(`Демоданные «${i.title}»: ${r.error.message}`);
     ids.set(i.key, r.objectId);
+    if (i.key === 'task-terms' || i.key === 'task-metrics') {
+      const nodeId = ids.get(i.key === 'task-terms' ? 'node-program' : 'node-data');
+      if (nodeId) {
+        const { results: [route] } = await app.graph.mutate(who, projectId, [{ op: 'dispatch', requestId: 'route-' + i.key, objectId: r.objectId, baseVersion: 1, nodeId }], 'demo');
+        if (!route.ok) throw new Error(route.error.message);
+        if (i.fields.status === 'doing') await app.graph.mutate(who, projectId, [
+          { op: 'work', requestId: 'start-' + i.key, objectId: r.objectId, baseVersion: route.version, nodeId, status: 'doing' },
+        ], 'demo');
+      }
+    }
   };
   for (const i of items(id(PEOPLE.anna.name), id(PEOPLE.boris.name))) await add(ctx.anna, project.id, i);
   const pdf = await readFile(join(import.meta.dirname, 'pamyatka.pdf'));

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { worker } from '../scripts/worker.ts';
 import { createApp } from '../src/app.ts';
 import { endpoints, errorBody, manifest, mutationResults, objectDto, openapi, queryResponse, syncResponse, type Endpoint } from '../src/contract.ts';
 import { migrate, openDatabase } from '../src/db.ts';
@@ -111,7 +112,17 @@ test('A07 и A14: приглашение, задача от агента, ста
   const f = await b.call('files', { op: 'complete', projectId: project.id, uploadId: up.uploadId, requestId: 'g' }); await app.files.idle();
   const file = await boris.call('GET', `${P}/files/${f.fileId}?download=1`);
   assert.equal(file.text, 'при'); assert.equal(await (await fetch(file.downloadUrl)).text(), 'при');
+  const { results: [node] } = await a.call('mutate', { projectId: project.id, operations: [{ requestId: 'n', op: 'create',
+    object: { type: 'node', title: 'Документы', fields: { memory: 'Проверять даты' }, links: [{ relation: 'context', toId: f.fileId }] } }] });
+  assert.equal((await boris.call('GET', `${P}/nodes`)).items[0].materials, 1);
+  assert.equal((await b.call('query', { projectId: project.id, mode: 'nodes' })).items[0].id, node.objectId);
+  await b.call('mutate', { projectId: project.id, operations: [{ requestId: 'dispatch', op: 'dispatch', objectId: r.objectId, baseVersion: 2, nodeId: 'auto' }] });
+  assert.equal((await boris.call('GET', `${P}/queue?nodeId=${node.objectId}`)).items[0].id, r.objectId);
+  const packet = await b.call('query', { projectId: project.id, mode: 'context', id: node.objectId, taskId: r.objectId });
+  assert.equal(packet.items[0].excerpt, 'при');
+  assert.deepEqual(packet, await boris.call('GET', `${P}/nodes/${node.objectId}/context?taskId=${r.objectId}`));
   await anna.call('DELETE', `${P}/members/${borisId}`);
+  await assert.rejects(b.call('query', { projectId: project.id, mode: 'context', id: node.objectId }), { code: 'NOT_FOUND' });
   await assert.rejects(b.call('sync', { projectId: project.id, cursor: got.nextCursor, filters: mine }), { code: 'NOT_FOUND' });
   await assert.rejects(boris.call('GET', `${P}/manifest`), { status: 404 });
   assert.equal((await fetch(file.downloadUrl)).status, 410);
@@ -146,7 +157,7 @@ test('HTTP: чужой origin, размер, неизвестные поля, л
   assert.equal((await w.raw('POST', '/api/v1/query', { mode: 'search', text: 'a'.repeat(1_100_000) })).status, 413);
   await assert.rejects(w.call('POST', '/query', { mode: 'list', projectId: 'нет-такого' }), { status: 404 });
   const project = await w.call('POST', '/projects', { name: 'Личный', requestId: '2' }), invite = await w.call('POST', `/projects/${project.id}/invites`, { requestId: 'секрет' });
-  assert.equal((await w.call('GET', `/projects/${project.id}/manifest`)).types.length, 4);
+  assert.equal((await w.call('GET', `/projects/${project.id}/manifest`)).types.length, 7);
   await w.call('POST', '/query', { mode: 'search', text: 'тайный запрос' });
   let last = 0; for (let i = 0; i < 12; i++) last = (await w.raw('POST', '/api/v1/auth/login', { login: 'petr', password: 'x' })).status; assert.equal(last, 429);
   const journal = JSON.stringify(logs); for (const s of ['тайный запрос', 'длинный-пароль', new URL(invite.url).hash.slice(8), 'zam_']) assert.ok(!journal.includes(s), `в журнале не должно быть «${s}»`);
@@ -177,4 +188,40 @@ test('лимит входа считается по адресу, длинный
 
 test('docs/openapi.json совпадает с контрактом', async () => {
   assert.deepEqual(JSON.parse(await readFile('docs/openapi.json', 'utf8')), JSON.parse(JSON.stringify(openapi())), 'выполните npm run openapi');
+});
+
+test('локальный исполнитель забирает назначенную задачу, пишет итог, отмечает отказ модели', async () => {
+  const account = { login: 'worker.demo', password: 'локальный-пароль' };
+  const ctx = { channel: 'web' as const, userId: (await app.access.createUser({ ...account, name: 'Оператор' })).id };
+  const p = await app.createProject(ctx, { name: 'Тест узла', requestId: 'w' });
+  const create = async (type: string, title: string) => {
+    const {results:[r]} = await app.graph.mutate(ctx, p.id, [{op:'create', requestId:randomUUID(), object:{type,title,fields:{}}}], 'w');
+    assert.ok(r.ok); return r.objectId;
+  };
+  const nodeId = await create('node', 'Редактор');
+  await create('shared_context', 'Редполитика');
+  const addJob = async () => {
+    const objectId = await create('task', 'Напиши анонс');
+    const { results: [r] } = await app.graph.mutate(ctx, p.id, [{op:'dispatch',requestId:randomUUID(),nodeId,baseVersion:1,objectId}], 'w');
+    assert.ok(r.ok); return objectId;
+  };
+  const sent: string[] = [];
+  const model: any = serve({ port:0, hostname:'127.0.0.1', fetch: async req => {
+    sent.push(await req.text());
+    return sent.length === 1 ? Response.json({choices:[{message:{content:'Итоговый текст'}}]}) : new Response(null,{status:503});
+  } });
+  await new Promise(done => model.listening ? done(null) : model.once('listening',done));
+  try {
+    const config = { PUBLIC_URL:origin, WORKER_LOGIN:account.login, WORKER_PASSWORD:account.password, WORKER_PROJECT:p.id, WORKER_NODE:nodeId,
+      WORKER_MODEL_URL:'http://127.0.0.1:' + model.address().port + '/v1/chat/completions', WORKER_MODEL:'test' };
+    const first = await addJob(), second = await addJob();
+    assert.equal(await worker(config), 'done');
+    assert.match(sent[0], /Редполитика/);
+    assert.ok(!sent[0].includes(account.password));
+    assert.equal((await app.graph.get(ctx,p.id,first)).fields.result,'Итоговый текст');
+    assert.equal(await worker(config), 'blocked');
+    assert.equal((await app.graph.get(ctx,p.id,second)).fields.status,'blocked');
+    assert.equal(await worker(config), 'idle');
+    assert.equal(sent.length, 2);
+  } finally { model.closeAllConnections(); await new Promise(done => model.close(done)); }
 });
