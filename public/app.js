@@ -124,13 +124,37 @@ setInterval(() => { if (!document.hidden) pull(current()); }, 20_000);
 
 // ---------- Вне проекта ----------
 let refreshHome = () => {};
+// Монохромный знак проекта, постоянный для одного ID.
+function projectMark(id) {
+  const svg = (tag, attrs) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
+  };
+  const mark = svg('svg', { viewBox: '0 0 80 80', 'aria-hidden': 'true', fill: 'currentColor' });
+  const seed = Array.from(id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
+  const shape = seed % 5;
+  const count = [16, 8, 5, 12, 6][shape];
+  for (let i = 0; i < count; i++) {
+    const transform = 'rotate(' + (360 * i / count) + ' 40 40)';
+    mark.append([
+      () => svg('rect', { x:35, y:3, width:10, height:28, rx:5, transform }),
+      () => svg('ellipse', { cx:40, cy:40, rx:15, ry:36, stroke:'currentColor', 'stroke-width':3, fill:'none', transform:'rotate('+ i*22.5 +' 40 40)' }),
+      () => svg('path', { d:'M5 18 40 2 75 18 40 34Z', transform:'translate(0 '+i*11+')' }),
+      () => svg('path', { d:'M36 5H49L42 34H36Z', transform }),
+      () => svg('path', { d:'M40 40Q13 1 40 4Q60 7 40 40', transform })
+    ][shape]());
+  }
+  return mark;
+}
+
 function home() {
   const body = h('div', { class: 'column' }), scroll = h('main', { class: 'scroll' }, body), bar = h('header', { class: 'bar home' });
   const tabs = { projects: ['Проекты', 'grid', showProjects], settings: ['Настройки', 'settings', showSettings] };
   const nav = h('nav', { class: 'nav', 'aria-label': 'Разделы' });
   const select = tab => {
     const [title, , show] = tabs[tab];
-    bar.replaceChildren(heading(title), tab === 'projects' ? iconButton('search', 'Поиск по всем проектам', globalSearch) : '');
+    bar.replaceChildren(h('div', { class: 'home-title' }, h('span', { class: 'brand' }, 'Физтех.Замысел'), heading(title)), tab === 'projects' ? iconButton('search', 'Поиск по всем проектам', globalSearch) : '');
     const button = t => h('button', { type: 'button', 'aria-current': t === tab && 'page', onclick: () => select(t) }, icon(tabs[t][1]), tabs[t][0]);
     nav.replaceChildren(button('projects'), h('span', { 'aria-hidden': 'true' }), button('settings'));
     refreshHome = tab === 'projects' ? () => show(body) : () => {};
@@ -146,7 +170,7 @@ async function showProjects(body) {
     do { const r = await api('GET', `/projects?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`); items.push(...r.items); cursor = r.nextCursor; } while (cursor);
     const add = h('button', { type: 'button', class: 'tile add', onclick: newProject }, h('span', { class: 'sign' }, icon('plus')), h('span', {}, 'Новый проект'));
     body.replaceChildren(...(items.length ? [] : [notice('Проектов пока нет', 'Откройте ссылку-приглашение от коллеги или создайте свой проект.')]), h('div', { class: 'tiles' }, items.map(p =>
-      h('a', { class: 'tile', lang: 'ru', href: `#/p/${p.id}`, onclick: go(() => openProject(p.id)) }, h('span', { class: `sign ${tone(p.id)}`, 'aria-hidden': 'true' }, p.icon), h('span', {}, p.name))), add));
+      h('a', { class: 'tile', lang: 'ru', href: `#/p/${p.id}`, onclick: go(() => openProject(p.id)) }, h('span', { class: 'sign', 'aria-hidden': 'true' }, projectMark(p.id)), h('span', {}, p.name))), add));
   } catch (e) { if (e.status === 401) return ended(); body.replaceChildren(failure(e, () => showProjects(body))); }
 }
 /** Обычный тап открывает слой, а Ctrl/⌘ и средняя кнопка — новую вкладку. */
