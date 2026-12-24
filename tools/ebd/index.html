@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Карта кода · Замысел</title>
+<style>/* STYLE */</style>
+</head>
+<body>
+<header>
+  <button id="menu" aria-label="Меню"></button>
+  <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path d="M9 10V22L23 10V22" stroke="white" stroke-width="2.2" stroke-linejoin="round"/><g fill="white"><circle cx="9" cy="10" r="3"/><circle cx="23" cy="22" r="3"/></g></svg>Замысел</div>
+  <span class="slash">/</span><strong>Карта кода</strong>
+  <button id="find">Поиск по коду <kbd>/</kbd></button>
+  <button id="agent">Для агента</button>
+</header>
+<main>
+  <nav aria-label="Навигация по коду"></nav>
+  <section id="workspace">
+    <div id="heading"></div>
+    <div id="canvas">
+      <div id="stage"><svg id="wires" aria-hidden="true"></svg><div id="cards"></div></div>
+    </div>
+    <div id="legend"></div>
+  </section>
+  <aside aria-label="Детали узла"></aside>
+</main>
+<dialog id="file"><form method="dialog"><strong></strong><button aria-label="Закрыть">Esc</button></form><pre tabindex="0"></pre></dialog>
+<dialog id="search"><form method="dialog"><input type="search" aria-label="Поиск" placeholder="Сценарий, сущность, функция или файл" autocomplete="off"><button aria-label="Закрыть">Esc</button></form><div id="results"></div></dialog>
+<dialog id="export"><form method="dialog"><strong>Контекст для агента</strong><button aria-label="Закрыть">Esc</button></form><p>Пути указаны от корня репозитория. Номера строк начинаются с 1.</p><textarea aria-label="Контекст JSON" readonly></textarea><footer><button id="download">Скачать JSON</button><button id="copy">Скопировать</button></footer></dialog>
+<script type="application/json" id="data">/* DATA */</script>
+<script>/* VIEW */</script>
+</body>
+</html>

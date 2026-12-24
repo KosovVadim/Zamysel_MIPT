@@ -6,11 +6,12 @@ import type { Database, Sql } from './db.ts';
 import { indexText } from './index-text.ts';
 import { merge, same, type State } from './merge.ts';
 import { preset } from './preset.ts';
+import { card, type Row } from './card.ts';
+import { dispatch } from './nodes.ts';
+export { card, type Row };
 
 type Link = { relation: string; toId: string };
 type Snapshot = State & { links: Link[] };
-export type Row = { id: string; project_id: string; type: string; title: string; fields: Record<string, unknown>; schema_version: number; version: number;
-  text_version: number; text_hash: string; created_at: Date; updated_at: Date; updated_by: string; deleted_at: Date | null };
 type Change = { path: string; from: unknown; to: unknown };
 type Source = Extract<Operation, { op: 'create' }>['object']['sources'];
 export type OpResult = { requestId: string; ok: true; objectId: string; version: number; eventId: string | null };
@@ -31,11 +32,6 @@ export async function typeDef(sql: Sql, projectId: string, type: string) {
   if (!s) throw invalid(`Типа «${type}» нет в проекте. Доступные типы перечислены в manifest.`, 'type');
   return { type, version: s.version, ...s.definition };
 }
-
-/** Короткая карточка: длинный Markdown и длинные строки остаются за запросом по ID. */
-const compact = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields)
-  .map(([k, v]) => [k, typeof v === 'string' && v.length > 240 ? `${v.slice(0, 240)}…` : v]));
-export const card = (o: Row) => ({ id: o.id, projectId: o.project_id, type: o.type, title: o.title, fields: compact(o.fields), version: o.version, updatedAt: iso(o.updated_at), updatedBy: o.updated_by });
 
 export function filterSql(f: Filters, params: unknown[]) {
   const p = (v: unknown) => `$${params.push(v)}`;
@@ -73,7 +69,7 @@ export class Graph {
       permissions: ['read', 'write', ...(me.role === 'owner' ? ['invite', 'manage_members', 'manage_schema', 'manage_skills', 'manage_sources'] : [])],
       schemaVersion: Math.max(...types.map(t => t.version)),
       types: types.map(t => ({ type: t.type, label: t.definition.label, description: t.definition.description, count: t.count, fields: Object.keys(t.definition.fields) })),
-      views: views.map(v => v.definition), skills, trustedSources: p.trusted_sources, operations: ['create', 'patch', 'link', 'unlink', 'delete', 'source_check'],
+      views: views.map(v => v.definition), skills, trustedSources: p.trusted_sources, operations: ['create', 'patch', 'link', 'unlink', 'delete', 'source_check', 'dispatch', 'work'],
       limits: { batch: LIMITS.batch, page: LIMITS.maxPage, search: LIMITS.search, fileBytes: LIMITS.fileBytes }, cursor: this.#cursor(projectId, me, {}, p.seq),
     };
   }
@@ -160,6 +156,28 @@ export class Graph {
     const links = await tx.query<Link>('select relation, to_id as "toId" from edges where from_id = $1 order by relation, to_id', [o.id]);
     const state: Snapshot = { title: o.title, fields: o.fields, links };
 
+    if (op.op === 'dispatch' || op.op === 'work') {
+      if (o.type !== 'task') throw invalid('Для работы с нодой укажите задачу.', 'objectId');
+      if (op.baseVersion !== o.version) throw conflict(o.version, []);
+      const current = links.find(l => l.relation === 'routed_to')?.toId;
+      if (op.op === 'dispatch') {
+        if (o.fields.status === 'done' && op.nodeId) throw invalid('Сначала верните задачу в работу.', 'nodeId');
+        const route = await dispatch(tx, o, links, op.nodeId);
+        if (current === route.links.find(l => l.relation === 'routed_to')?.toId) return { objectId: o.id, version: o.version, eventId: null };
+        const fields = o.fields.status === 'doing' ? { ...o.fields, status: 'todo' } : o.fields;
+        return this.#save(tx, channel, me, o, def, state, { ...state, fields, links: route.links },
+          [{ path: 'routing.reason', from: null, to: route.reason }]);
+      }
+      if (!current || current !== op.nodeId) throw new Fault(409, 'NOT_ASSIGNED', 'Задача не назначена этой ноде.');
+      const [node] = await tx.query(`select fields->>'state' as state from objects where project_id=$1 and id=$2 and type='node' and deleted_at is null`, [projectId, current]);
+      if (!node || (op.status === 'doing' && node.state !== 'active')) throw new Fault(409, 'NO_NODE', 'Нода недоступна или на паузе.');
+      if (op.status === 'doing' ? !['todo','blocked'].includes(String(o.fields.status)) : o.fields.status !== 'doing')
+        throw new Fault(409, 'TASK_STATE', 'Проверьте статус задачи и перечитайте очередь ноды.');
+      if (op.status !== 'doing' && !op.result) throw invalid('Укажите результат или причину остановки.', 'result');
+      const fields = { ...o.fields, status: op.status, ...(op.result ? { result: op.result } : {}) };
+      await this.#validate(tx, projectId, def, { title: o.title, fields }, ['status', 'result']);
+      return this.#save(tx, channel, me, o, def, state, { ...state, fields });
+    }
     if (op.op === 'patch') {
       let base: Partial<State> = o;
       if (op.baseVersion < o.version) {
@@ -173,12 +191,18 @@ export class Graph {
       return this.#save(tx, channel, me, o, def, state, { ...next, links });
     }
     if (op.op === 'link' || op.op === 'unlink') {
+      if (op.relation === 'routed_to') throw invalid('Используйте dispatch для назначения или снятия ноды.', 'relation');
       const has = links.some(l => l.relation === op.relation && l.toId === op.toId);
       if (has === (op.op === 'link')) return { objectId: o.id, version: o.version, eventId: null };
       if (op.op === 'link') await this.#validateLinks(tx, projectId, def, [op], o.id);
       return this.#save(tx, channel, me, o, def, state, { ...state, links: op.op === 'link' ? [...links, { relation: op.relation, toId: op.toId }] : links.filter(l => !(l.relation === op.relation && l.toId === op.toId)) });
     }
     if (op.baseVersion !== o.version) throw new Fault(409, 'VERSION_CONFLICT', 'Объект изменился после чтения. Проверьте его ещё раз перед удалением.', { currentVersion: o.version, conflicts: [] });
+    if (o.type === 'node') {
+      const [open] = await tx.query(`select 1 from edges e join objects t on e.from_id=t.id where e.to_id=$1 and e.relation='routed_to'
+        and t.deleted_at is null and t.fields->>'status'<>'done' limit 1`, [o.id]);
+      if (open) throw new Fault(409, 'NODE_BUSY', 'Сначала переназначьте или завершите открытые задачи ноды.');
+    }
     const version = o.version + 1;
     await tx.query('update objects set deleted_at = now(), updated_at = now(), updated_by = $2, version = $3 where id = $1', [o.id, me.memberId, version]);
     await tx.query('delete from chunks where object_id = $1', [o.id]);
@@ -257,8 +281,8 @@ export class Graph {
     const version = o.version + 1;
     const [saved] = await tx.query<Row>('update objects set title = $2, fields = $3::jsonb, schema_version = $4, version = $5, updated_at = now(), updated_by = $6 where id = $1 returning *',
       [o.id, after.title, JSON.stringify(after.fields), def.version, version, me.memberId]);
-    for (const l of added) await tx.query('insert into edges(project_id, from_id, relation, to_id) values ($1,$2,$3,$4) on conflict do nothing', [o.project_id, o.id, l.relation, l.toId]);
     for (const l of removed) await tx.query('delete from edges where from_id = $1 and relation = $2 and to_id = $3', [o.id, l.relation, l.toId]);
+    for (const l of added) await tx.query('insert into edges(project_id, from_id, relation, to_id) values ($1,$2,$3,$4) on conflict do nothing', [o.project_id, o.id, l.relation, l.toId]);
     await tx.query('insert into revisions(object_id, version, snapshot) values ($1,$2,$3::jsonb)', [o.id, version, JSON.stringify({ title: after.title, fields: after.fields, links: after.links.map(({ relation, toId }) => ({ relation, toId })) })]);
     await indexText(tx, saved, def);
     return { objectId: o.id, version, eventId: await emit(tx, { projectId: o.project_id, objectId: o.id, kind: 'updated', version, changes, actorId: me.memberId, channel }) };
@@ -285,6 +309,7 @@ export class Graph {
   }
   async #validateLinks(tx: Sql, projectId: string, def: TypeDef, links: Link[], self?: string) {
     for (const l of links) {
+      if (l.relation === 'routed_to') throw invalid('Назначайте ноду через dispatch.', 'links.routed_to');
       const r = def.relations[l.relation];
       if (!Object.hasOwn(def.relations, l.relation)) throw invalid(`Связи «${l.relation}» нет у этого типа. Доступны: ${Object.keys(def.relations).join(', ')}.`, `links.${l.relation}`);
       const [to] = await tx.query<{ type: string }>('select type from objects where id = $1 and project_id = $2 and deleted_at is null', [uuid(l.toId), projectId]);
@@ -392,6 +417,7 @@ function describe(e: Record<string, any>, def: TypeDef | undefined, people: Reco
   if (e.kind === 'deleted') return 'Удалено';
   return (e.changes as Change[]).map(c => {
     const [group, ...rest] = c.path.split('.'), key = rest.join('.'), f = def?.fields[key];
+    if (group === 'routing') return String(c.to).slice(0, 250);
     if (group === 'title') return `Название: «${c.from}» → «${c.to}»`;
     if (group === 'links') return `${c.to ? 'Связь' : 'Связь убрана'}: ${def?.relations[key]?.label ?? key} → ${titles[String(c.to ?? c.from)] ?? 'объект'}`;
     if (group === 'sources') return c.to === 'ok' ? `Источник «${key}» снова подтверждён` : `Источник «${key}» недоступен`;

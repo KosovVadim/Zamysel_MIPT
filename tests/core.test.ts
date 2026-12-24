@@ -13,7 +13,7 @@ test('A01: повторная установка пресета и навыко�
   await t.access.installPreset(t.projectId); await t.graph.installSkills(t.anna, t.projectId);
   const m = await t.graph.manifest(t.anna, t.projectId);
   assert.equal(m.skills.length, 2);
-  assert.deepEqual(m.views.map(v => v.id), ['wiki', 'tasks', 'kanban', 'startups', 'experts']);
+  assert.deepEqual(m.views.map(v => v.id), ['wiki', 'tasks', 'nodes', 'kanban', 'startups', 'experts']);
   assert.equal((await t.access.listProjects(t.anna.userId)).items.length, 1);
   await assert.rejects(t.access.createProject(t.anna, { name: 'Другой', preset: 'osp', requestId: 'p1' }), code('IDEMPOTENCY_MISMATCH'));
 });

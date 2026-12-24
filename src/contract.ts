@@ -49,6 +49,8 @@ export const operation = z.discriminatedUnion('op', [
   z.strictObject({ ...target, op: z.literal('patch'), patch: z.strictObject({ title: title.optional(), fields: fields.optional() }) }),
   z.strictObject({ ...target, op: z.literal('link'), relation: z.string().min(1).max(60), toId: id }),
   z.strictObject({ ...target, op: z.literal('unlink'), relation: z.string().min(1).max(60), toId: id }),
+  z.strictObject({ ...target, op: z.literal('dispatch'), nodeId: id.nullable().describe('ID ноды, auto для подбора или null для снятия назначения') }),
+  z.strictObject({ ...target, op: z.literal('work'), nodeId: id, status: z.enum(['doing', 'done', 'blocked']), result: z.string().trim().min(1).max(200_000).optional() }),
   z.strictObject({ ...target, op: z.literal('delete') }),
   z.strictObject({ requestId, op: z.literal('source_check'), objectId: id, source: z.string().min(1).max(120),
     ok: z.boolean(), reason: z.string().max(300).optional() })
@@ -117,6 +119,9 @@ export type QueryRequest = z.infer<typeof queryRequest>;
 export const queryResponse = z.object({ items: z.array(z.union([searchItem, card])), nextCursor: z.string().nullable(),
   degraded: z.boolean().optional(), reason: z.string().optional(),
   weak: z.boolean().optional().describe('Совпадения слабые: ответа на вопрос, скорее всего, нет'), indexing: z.number().optional(), syncCursor: z.string().optional() });
+export const queueParams = z.strictObject({ nodeId: id.optional(), cursor: id.optional(), limit: limit.optional(),
+  status: z.enum(['todo','doing','blocked','done','open']).optional() });
+export const contextParams = z.strictObject({ taskId: id.optional(), cursor: id.optional(), limit: limit.optional() });
 const fileResponse = file.extend({ id, title: z.string(), version: z.number().int(), text: z.string().nullable(), page: z.number().nullable(),
   nextPage: z.number().nullable(), explanation: z.string().nullable(), downloadUrl: z.string().optional() });
 const user = z.object({ id, name: z.string(), login: z.string() });
@@ -150,6 +155,13 @@ export const endpoints = {
     response: z.object({ projectName: z.string(), invitedBy: z.string(), expiresAt: time }) },
   'POST /invites/accept': { summary: 'Вступить в проект', body: z.strictObject({ token: z.string().max(200) }), response: z.object({ projectId: id, memberId: id }) },
   'POST /query': { summary: 'Поиск по смыслу и структурные списки', body: queryRequest, response: queryResponse },
+  [`GET ${P}/nodes`]: { summary: 'Профили нод и нагрузка', query: z.strictObject({ cursor: id.optional(), limit: limit.optional() }),
+    response: z.object({ items: z.array(card.extend({ pending: z.number(), running: z.number(), materials: z.number() })), nextCursor: id.nullable() }) },
+  [`GET ${P}/queue`]: { summary: 'Очередь задач по нодам', query: queueParams,
+    response: z.object({ items: z.array(card.extend({ nodeId: id.nullable(), nodeTitle: z.string().nullable() })), nextCursor: id.nullable() }) },
+  [`GET ${P}/nodes/{id}/context`]: { summary: 'Профиль, общие и прикреплённые материалы ноды и её задачи', query: contextParams,
+    response: z.object({ node: card, task: card.nullable(), items: z.array(card.extend({ scope: z.enum(['shared','node','task']),
+      fileStatus: z.string().nullable(), excerpt: z.string().nullable() })), nextCursor: id.nullable() }) },
   [`GET ${P}/objects/{id}`]: { summary: 'Карточка целиком', response: objectDto },
   [`POST ${P}/mutations`]: { summary: 'Пакет независимых изменений', body: z.strictObject({ operations }), response: mutationResults },
   [`POST ${P}/sync`]: { summary: 'Изменения с курсора', body: z.strictObject({ cursor, filters: filters.optional(), limit: limit.optional() }), response: syncResponse },

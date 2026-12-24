@@ -2781,6 +2781,829 @@
     }
    }
   },
+  "/projects/{projectId}/nodes": {
+   "get": {
+    "summary": "Профили нод и нагрузка",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "type": {
+              "type": "string"
+             },
+             "title": {
+              "type": "string"
+             },
+             "fields": {
+              "type": "object",
+              "propertyNames": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 60
+              },
+              "additionalProperties": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "maxLength": 200000
+                },
+                {
+                 "type": "number"
+                },
+                {
+                 "type": "boolean"
+                },
+                {
+                 "maxItems": 50,
+                 "type": "array",
+                 "items": {
+                  "type": "string",
+                  "maxLength": 200
+                 }
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "version": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+             },
+             "updatedBy": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "pending": {
+              "type": "number"
+             },
+             "running": {
+              "type": "number"
+             },
+             "materials": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "id",
+             "projectId",
+             "type",
+             "title",
+             "fields",
+             "version",
+             "updatedAt",
+             "updatedBy",
+             "pending",
+             "running",
+             "materials"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "nextCursor": {
+           "anyOf": [
+            {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "items",
+          "nextCursor"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/queue": {
+   "get": {
+    "summary": "Очередь задач по нодам",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "nodeId",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "type": {
+              "type": "string"
+             },
+             "title": {
+              "type": "string"
+             },
+             "fields": {
+              "type": "object",
+              "propertyNames": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 60
+              },
+              "additionalProperties": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "maxLength": 200000
+                },
+                {
+                 "type": "number"
+                },
+                {
+                 "type": "boolean"
+                },
+                {
+                 "maxItems": 50,
+                 "type": "array",
+                 "items": {
+                  "type": "string",
+                  "maxLength": 200
+                 }
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "version": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+             },
+             "updatedBy": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "nodeId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "nodeTitle": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "projectId",
+             "type",
+             "title",
+             "fields",
+             "version",
+             "updatedAt",
+             "updatedBy",
+             "nodeId",
+             "nodeTitle"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "nextCursor": {
+           "anyOf": [
+            {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "items",
+          "nextCursor"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/nodes/{id}/context": {
+   "get": {
+    "summary": "Профиль, общие и прикреплённые материалы ноды и её задачи",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "taskId",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "node": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            "projectId": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            "type": {
+             "type": "string"
+            },
+            "title": {
+             "type": "string"
+            },
+            "fields": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+             },
+             "additionalProperties": {
+              "anyOf": [
+               {
+                "type": "string",
+                "maxLength": 200000
+               },
+               {
+                "type": "number"
+               },
+               {
+                "type": "boolean"
+               },
+               {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                 "type": "string",
+                 "maxLength": 200
+                }
+               },
+               {
+                "type": "null"
+               }
+              ]
+             }
+            },
+            "version": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            },
+            "updatedAt": {
+             "type": "string",
+             "format": "date-time",
+             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "updatedBy": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            }
+           },
+           "required": [
+            "id",
+            "projectId",
+            "type",
+            "title",
+            "fields",
+            "version",
+            "updatedAt",
+            "updatedBy"
+           ],
+           "additionalProperties": false
+          },
+          "task": {
+           "anyOf": [
+            {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              },
+              "projectId": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              },
+              "type": {
+               "type": "string"
+              },
+              "title": {
+               "type": "string"
+              },
+              "fields": {
+               "type": "object",
+               "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+               },
+               "additionalProperties": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "maxLength": 200000
+                 },
+                 {
+                  "type": "number"
+                 },
+                 {
+                  "type": "boolean"
+                 },
+                 {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                   "type": "string",
+                   "maxLength": 200
+                  }
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               }
+              },
+              "version": {
+               "type": "integer",
+               "minimum": -9007199254740991,
+               "maximum": 9007199254740991
+              },
+              "updatedAt": {
+               "type": "string",
+               "format": "date-time",
+               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "updatedBy": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              }
+             },
+             "required": [
+              "id",
+              "projectId",
+              "type",
+              "title",
+              "fields",
+              "version",
+              "updatedAt",
+              "updatedBy"
+             ],
+             "additionalProperties": false
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "type": {
+              "type": "string"
+             },
+             "title": {
+              "type": "string"
+             },
+             "fields": {
+              "type": "object",
+              "propertyNames": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 60
+              },
+              "additionalProperties": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "maxLength": 200000
+                },
+                {
+                 "type": "number"
+                },
+                {
+                 "type": "boolean"
+                },
+                {
+                 "maxItems": 50,
+                 "type": "array",
+                 "items": {
+                  "type": "string",
+                  "maxLength": 200
+                 }
+                },
+                {
+                 "type": "null"
+                }
+               ]
+              }
+             },
+             "version": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+             },
+             "updatedBy": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "scope": {
+              "type": "string",
+              "enum": [
+               "shared",
+               "node",
+               "task"
+              ]
+             },
+             "fileStatus": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "excerpt": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            },
+            "required": [
+             "id",
+             "projectId",
+             "type",
+             "title",
+             "fields",
+             "version",
+             "updatedAt",
+             "updatedBy",
+             "scope",
+             "fileStatus",
+             "excerpt"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "nextCursor": {
+           "anyOf": [
+            {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "node",
+          "task",
+          "items",
+          "nextCursor"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{projectId}/objects/{id}": {
    "get": {
     "summary": "Карточка целиком",
@@ -3456,6 +4279,106 @@
               "op",
               "relation",
               "toId"
+             ],
+             "additionalProperties": false
+            },
+            {
+             "type": "object",
+             "properties": {
+              "requestId": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 100,
+               "description": "Ключ повтора. Повтор с тем же ключом и телом вернёт прежний результат."
+              },
+              "objectId": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              },
+              "baseVersion": {
+               "type": "integer",
+               "minimum": 1,
+               "maximum": 9007199254740991,
+               "description": "Версия, которую вы читали"
+              },
+              "op": {
+               "type": "string",
+               "const": "dispatch"
+              },
+              "nodeId": {
+               "anyOf": [
+                {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 64
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "description": "ID ноды, auto для подбора или null для снятия назначения"
+              }
+             },
+             "required": [
+              "requestId",
+              "objectId",
+              "baseVersion",
+              "op",
+              "nodeId"
+             ],
+             "additionalProperties": false
+            },
+            {
+             "type": "object",
+             "properties": {
+              "requestId": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 100,
+               "description": "Ключ повтора. Повтор с тем же ключом и телом вернёт прежний результат."
+              },
+              "objectId": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              },
+              "baseVersion": {
+               "type": "integer",
+               "minimum": 1,
+               "maximum": 9007199254740991,
+               "description": "Версия, которую вы читали"
+              },
+              "op": {
+               "type": "string",
+               "const": "work"
+              },
+              "nodeId": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              },
+              "status": {
+               "type": "string",
+               "enum": [
+                "doing",
+                "done",
+                "blocked"
+               ]
+              },
+              "result": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 200000
+              }
+             },
+             "required": [
+              "requestId",
+              "objectId",
+              "baseVersion",
+              "op",
+              "nodeId",
+              "status"
              ],
              "additionalProperties": false
             },

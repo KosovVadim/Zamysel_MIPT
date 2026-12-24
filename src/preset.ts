@@ -6,15 +6,31 @@ const markdown = (label: string): FieldDef => ({ type: 'markdown', label });
 const mentions = { mentions: { label: 'Упоминает', to: ['*'] } };
 export const STATUSES = [{ value: 'todo', label: 'К работе' }, { value: 'doing', label: 'В работе' }, { value: 'blocked', label: 'Есть препятствие' }, { value: 'done', label: 'Готово' }];
 
+const profile: Record<string, FieldDef> = {
+  purpose: text('Назначение'),
+  agent: text('Агент', { description: 'Например, Codex или Claude Code. Не указывайте пароли и ключи.' }),
+  model: text('Модель'),
+  tools: { type: 'tags', label: 'Инструменты', description: 'Через запятую. Этот список описывает возможности подключённого клиента.' },
+  keywords: { type: 'tags', label: 'Ключевые слова', description: 'Слова и фразы через запятую. Пустой список подходит для любых задач.' },
+  instructions: markdown('Инструкция'),
+};
+const context = { context: { label: 'Материалы', to: ['*'] } };
 const base: Record<string, TypeDef> = {
+  node: { label: 'Нода', description: 'Профиль исполнителя и его память', ownerOnly: true, relations: context,
+    fields: { state: { type: 'enum', label: 'Состояние', default: 'active', required: true,
+      options: [{ value: 'active', label: 'Активна' }, { value: 'paused', label: 'На паузе' }] },
+      ...profile, memory: markdown('Память ноды') } },
+  node_template: { label: 'Шаблон ноды', description: 'Настройки для новых нод', ownerOnly: true, relations: {}, fields: profile },
+  shared_context: { label: 'Общий контекст', description: 'Запись и её материалы доступны всем нодам проекта',
+    fields: { body: markdown('Текст') }, relations: context },
   note: { label: 'Заметка', description: 'Знания и решения проекта', relations: mentions,
     fields: { summary: text('Кратко'), body: markdown('Текст') } },
   task: { label: 'Задача', description: 'Поручение с исполнителем и статусом',
-    relations: { about: { label: 'Касается', to: ['*'] }, ...mentions },
+    relations: { routed_to: { label: 'Назначенная нода', to: ['node'] }, about: { label: 'Касается', to: ['*'] }, ...mentions },
     fields: { status: { type: 'enum', label: 'Статус', required: true, default: 'todo', options: STATUSES },
       assigneeId: { type: 'member', label: 'Исполнитель', description: 'Действующий участник проекта' },
       dueDate: { type: 'date', label: 'Срок задачи', description: 'Не путать со сроком приёма заявок в программу' },
-      description: markdown('Описание') } },
+      description: markdown('Описание'), result: markdown('Результат') } },
   file: { label: 'Файл', description: 'Загруженный материал', relations: mentions,
     fields: { description: text('Описание'), mime: text('Тип файла', { readOnly: true }), size: { type: 'number', label: 'Размер, байт', readOnly: true } } },
   skill: { label: 'Навык', description: 'Инструкция для агента. Меняет только владелец, прав не добавляет', relations: mentions, ownerOnly: true,
@@ -36,6 +52,7 @@ const osp: Record<string, TypeDef> = {
 const baseViews: ViewDef[] = [
   { id: 'wiki', title: 'Вики', layout: 'wiki', types: ['note', 'file'], sort: 'updated' },
   { id: 'tasks', title: 'Задачи', layout: 'list', types: ['task'], sort: 'due' },
+  { id: 'nodes', title: 'Ноды', layout: 'catalog', types: ['node'], sort: 'title' },
   { id: 'kanban', title: 'Канбан', layout: 'kanban', types: ['task'], sort: 'due', groupBy: 'status' },
 ];
 const checkProgram = `1. Найди программу через query (mode=search, types=["program"]) и открой её по ID.
