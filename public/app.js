@@ -174,7 +174,7 @@ async function showSettings(body) {
         command('Адрес сервера', mcpUrl), command('Claude Code', `claude mcp add --transport http zamysel ${mcpUrl}`), command('Codex', `codex mcp add zamysel --url ${mcpUrl}`)),
       h('section', {}, h('h2', {}, 'Подключённые клиенты'), connections.length ? h('ul', { class: 'list' }, connections.map(c => h('li', {}, h('div', { class: 'row' }, h('div', {}, h('strong', {}, c.name), h('span', { class: 'meta' }, c.lastUsedAt ? `Последнее обращение: ${moment(c.lastUsedAt)}` : `Подключён ${moment(c.createdAt)}`)),
         h('button', { type: 'button', class: 'btn quiet', 'aria-label': `Отключить ${c.name}`, onclick: () => confirmSheet(`Отключить «${c.name}»?`, 'Клиент сразу потеряет доступ к проектам. Подключить его снова можно в любой момент.', 'Отключить', async () => { await api('DELETE', `/me/connections/${c.id}`); await back(); showSettings(body); }) }, 'Отключить'))))) : h('p', {}, 'Пока ни одного.')),
-      h('section', {}, h('button', { type: 'button', class: 'btn', onclick: e => busy(e.currentTarget, async () => { await api('POST', '/auth/logout'); sessionStorage.clear(); localStorage.clear(); me = null; location.replace('/'); }) }, 'Выйти'))));
+      h('section', {}, privacyLink(), h('button', { type: 'button', class: 'btn', onclick: e => busy(e.currentTarget, async () => { await api('POST', '/auth/logout'); sessionStorage.clear(); localStorage.clear(); me = null; location.replace('/'); }) }, 'Выйти'))));
   } catch (e) { if (e.status === 401) return ended(); body.replaceChildren(failure(e, () => showSettings(body))); }
 }
 
@@ -553,6 +553,7 @@ function upload(p) {
 }
 
 // ---------- Вход, приглашение, подключение клиента ----------
+const privacyLink = () => h('a', { class: 'privacy-link', href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Политика конфиденциальности');
 const gate = (title, ...kids) => { stack.length = 0; const t = heading(title); root.replaceChildren(h('div', { class: 'screen' }, h('main', { class: 'scroll' }, h('div', { class: 'gate' }, mark(), t, kids)))); t.focus(); };
 function credentials(token, done) {
   let fresh = !!token;
@@ -572,7 +573,7 @@ function credentials(token, done) {
     box.replaceChildren(h('form', { class: 'form', onsubmit: e => { e.preventDefault(); error.textContent = ''; const v = Object.fromEntries(new FormData(e.currentTarget)); busy(e.submitter, async () => { await api('POST', fresh ? '/auth/register' : '/auth/login', fresh ? { ...v, token } : v); await done(); }, x => { error.textContent = x.message; }); } },
       fresh && field('Имя и фамилия', 'name', { autocomplete: 'name', maxlength: 120 }, 'Так вас увидят участники проекта'), field('Логин', 'login', { autocomplete: 'username', autocapitalize: 'none', minlength: 3, maxlength: 120, spellcheck: 'false' }),
       field('Пароль', 'password', { type: 'password', autocomplete: fresh ? 'new-password' : 'current-password', maxlength: 200, ...(fresh ? { minlength: 10 } : {}) }, fresh && 'Не короче 10 символов'), error, h('button', { class: 'btn main wide' }, fresh ? 'Создать учётную запись' : 'Войти'),
-      token && h('button', { type: 'button', class: 'btn quiet', onclick: () => { fresh = !fresh; show(); } }, fresh ? 'У меня уже есть учётная запись' : 'Создать новую учётную запись')), social);
+      token && h('button', { type: 'button', class: 'btn quiet', onclick: () => { fresh = !fresh; show(); } }, fresh ? 'У меня уже есть учётная запись' : 'Создать новую учётную запись')), social, privacyLink());
   };
   show(); return box;
 }
