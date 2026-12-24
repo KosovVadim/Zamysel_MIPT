@@ -11,15 +11,16 @@ import { localEmbedder } from '../src/embeddings.ts';
 import { importSource } from '../src/sources.ts';
 import { testDatabase } from './helpers.ts';
 
-let app: Awaited<ReturnType<typeof createApp>>, demo: Awaited<ReturnType<typeof seedDemo>>, dir: string, stop: () => Promise<void>;
+let app: Awaited<ReturnType<typeof createApp>>, demo: Awaited<ReturnType<typeof seedDemo>>, dir: string, stop: (() => Promise<void>) | undefined;
 before(async () => {
+  const embedder = await localEmbedder('.models');
   const { url, drop } = await testDatabase(); dir = await mkdtemp(join(tmpdir(), 'zamysel-'));
   const db = await openDatabase({ url }); await migrate(db);
-  app = await createApp({ db, publicUrl: 'http://test.local', secret: 'k', filesDir: join(dir, 'files'), embedder: await localEmbedder('.models') });
-  demo = await seedDemo(app, dir);
+  app = await createApp({ db, publicUrl: 'http://test.local', secret: 'k', filesDir: join(dir, 'files'), embedder });
   stop = async () => { await app.files.stop(); await db.close(); await drop(); await rm(dir, { recursive: true, force: true }); };
+  demo = await seedDemo(app, dir);
 });
-after(() => stop());
+after(() => stop?.());
 const ask = (text: string, more = {}) => app.search.search(demo.ctx.anna, { mode: 'search', text, ...more });
 
 test('A05: русские вопросы без буквального совпадения находят нужный объект', async () => {

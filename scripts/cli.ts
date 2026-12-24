@@ -1,5 +1,5 @@
 // Служебные команды. С локальной базой PGlite запускать при остановленном сервере.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -18,12 +18,21 @@ if (command === 'openapi') {
   const base = `https://huggingface.co/${MODEL}/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78`, dir = join(readConfig().modelsDir, MODEL);
   const weights = 'f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193';
   for (const name of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json', 'onnx/model_quantized.onnx']) {
-    const r = await fetch(`${base}/${name}`);
-    if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
-    const bytes = Buffer.from(await r.arrayBuffer());
-    if (name.endsWith('.onnx') && createHash('sha256').update(bytes).digest('hex') !== weights) throw new Error('Контрольная сумма модели не совпала');
-    await mkdir(dirname(join(dir, name)), { recursive: true });
-    await writeFile(join(dir, name), bytes);
+    const target = join(dir, name);
+    const temporary = `${target}.${randomBytes(8).toString('hex')}.tmp`;
+    console.log(`Загрузка ${name}`);
+    try {
+      const response = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(300_000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (name.endsWith('.onnx') && createHash('sha256').update(bytes).digest('hex') !== weights) throw new Error('Контрольная сумма модели не совпала');
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(temporary, bytes, { flag: 'wx' });
+      await rename(temporary, target);
+    } catch (error) {
+      await unlink(temporary).catch(() => {});
+      throw new Error(`Не удалось установить ${name}: ${(error as Error).message}`, { cause: error });
+    }
   }
   console.log(`Модель сохранена в ${dir}`);
 } else {
