@@ -1,0 +1,202 @@
+// Сборка приложения и HTTP-адаптер. Маршруты и проверка входа берутся из contract.ts.
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import { randomUUID } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { Access, type Ctx } from './access.ts';
+import { endpoints, Fault, LIMITS, notFound, type Endpoint, type EndpointKey } from './contract.ts';
+import type { Database } from './db.ts';
+import type { Embedder } from './embeddings.ts';
+import { Files } from './files.ts';
+import { Graph } from './graph.ts';
+import { createMcp } from './mcp.ts';
+import { OAuth } from './oauth.ts';
+import { Search } from './search.ts';
+
+export type App = Awaited<ReturnType<typeof createApp>>;
+type Call = { ctx: Ctx; ip: string; p: Record<string, string>; q: any; b: any; traceId: string; session?: string; setCookie(token: string | null): void };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
+const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
+
+export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; log?: (e: Record<string, unknown>) => void }) {
+  const origin = new URL(o.publicUrl).origin, secure = origin.startsWith('https:'), log = o.log ?? (() => {});
+  const cookieName = secure ? '__Host-zamysel_session' : 'zamysel_session';
+  const access = new Access(o.db, origin, o.secret), graph = new Graph(o.db), search = new Search(o.db, o.embedder), oauth = new OAuth(o.db, access, origin);
+  const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
+  graph.onWrite = () => files.kick();
+  files.log = log;
+  const createProject = async (ctx: Ctx, input: { name: string; preset?: string; requestId: string; demo?: boolean }) => {
+    const p = await access.createProject(ctx, input);
+    await graph.installSkills(ctx, p.id); files.kick();
+    return p;
+  };
+
+  const handlers: Record<EndpointKey, (c: Call) => Promise<unknown>> = {
+    'POST /auth/register': async ({ b, setCookie }) => { const user = await access.register(b); setCookie(await access.openSession(user.id)); return { user }; },
+    'POST /auth/login': async ({ b, ip, setCookie }) => { rate(`login:${b.login}:${ip}`, 10, 300); const user = await access.login(b.login, b.password); setCookie(await access.openSession(user.id)); return { user }; },
+    'POST /auth/logout': async ({ session, setCookie }) => { await access.closeSession(session); setCookie(null); return { ok: true }; },
+    'GET /me': c => access.me(c.ctx.userId),
+    'DELETE /me/connections/{id}': c => access.disconnect(c.ctx.userId, c.p.id),
+    'GET /projects': c => access.listProjects(c.ctx.userId, c.q.cursor, c.q.limit),
+    'POST /projects': c => createProject(c.ctx, c.b),
+    'GET /projects/{projectId}/manifest': c => graph.manifest(c.ctx, c.p.projectId),
+    'GET /projects/{projectId}/schema/{type}': c => graph.schema(c.ctx, c.p.projectId, c.p.type),
+    'PUT /projects/{projectId}/schema/{type}': c => graph.extendSchema(c.ctx, c.p.projectId, c.p.type, c.b),
+    'PUT /projects/{projectId}/trusted-sources': c => access.setTrustedSources(c.ctx, c.p.projectId, c.b.sources),
+    'GET /projects/{projectId}/members': c => access.members(c.ctx, c.p.projectId),
+    'DELETE /projects/{projectId}/members/{id}': c => access.removeMember(c.ctx, c.p.projectId, c.p.id),
+    'POST /projects/{projectId}/invites': c => access.invite(c.ctx, c.p.projectId, c.b.requestId),
+    'DELETE /projects/{projectId}/invites/{id}': c => access.revokeInvite(c.ctx, c.p.projectId, c.p.id),
+    'POST /invites/preview': c => access.previewInvite(c.b.token),
+    'POST /invites/accept': c => access.acceptInvite(c.ctx, c.b.token),
+    'POST /query': c => c.b.mode === 'search' ? search.search(c.ctx, c.b) : graph.list(c.ctx, c.b),
+    'GET /projects/{projectId}/objects/{id}': c => graph.get(c.ctx, c.p.projectId, c.p.id),
+    'POST /projects/{projectId}/mutations': c => graph.mutate(c.ctx, c.p.projectId, c.b.operations, c.traceId),
+    'POST /projects/{projectId}/sync': c => graph.sync(c.ctx, c.p.projectId, c.b.cursor, c.b.filters, c.b.limit),
+    'GET /projects/{projectId}/activity': c => graph.activity(c.ctx, c.p.projectId, c.q.cursor, c.q.objectId, c.q.limit),
+    'POST /projects/{projectId}/files/prepare': c => files.prepare(c.ctx, c.p.projectId, c.b),
+    'POST /projects/{projectId}/files/complete': c => files.complete(c.ctx, c.p.projectId, c.b),
+    'GET /projects/{projectId}/files/{id}': c => files.read(c.ctx, c.p.projectId, c.p.id, c.q.page, !!c.q.download),
+    'POST /projects/{projectId}/files/{id}/retry': c => files.retry(c.ctx, c.p.projectId, c.p.id),
+  };
+  const routes = (Object.entries(endpoints) as [EndpointKey, Endpoint][]).map(([key, e]) => {
+    const [method, path] = key.split(' ');
+    return { key, e, method, re: new RegExp(`^${path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) };
+  });
+  // ponytail: счётчики в памяти одного процесса; при нескольких экземплярах лимит переносится в прокси.
+  const windows = new Map<string, { n: number; until: number }>();
+  function rate(key: string, max: number, seconds: number) {
+    const now = Date.now(), w = windows.get(key);
+    if (windows.size > 10_000) for (const [k, v] of windows) if (v.until < now) windows.delete(k);
+    if (!w || w.until < now) { windows.set(key, { n: 1, until: now + seconds * 1000 }); return; }
+    if (++w.n > max) throw new Fault(429, 'RATE_LIMITED', 'Слишком много запросов. Подождите немного.', { retryAfter: Math.ceil((w.until - now) / 1000) });
+  }
+  const cookie = (r: Request) => r.headers.get('cookie')?.split(';').map(c => c.trim()).find(c => c.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+  const sameOrigin = (r: Request) => { if (r.headers.get('origin') !== origin) throw new Fault(403, 'INVALID_ORIGIN', `Откройте приложение по адресу ${origin}.`); };
+
+  async function api(request: Request, url: URL, traceId: string, meta: Meta) {
+    const path = url.pathname.slice('/api/v1'.length), found = routes.map(r => ({ ...r, m: r.method === request.method ? r.re.exec(path) : null })).find(r => r.m);
+    if (!found) throw notFound('Такого метода нет.');
+    meta.op = found.key;
+    if (request.method !== 'GET') sameOrigin(request);
+    const session = cookie(request);
+    if (found.e.public) rate(`public:${meta.ip}`, 300, 60);
+    const userId = found.e.public ? '' : await access.sessionUser(session);
+    if (userId) rate(`user:${userId}`, 600, 60);
+    const headers = new Headers({ 'Cache-Control': 'no-store', ...SECURITY });
+    const result = await handlers[found.key]({
+      ctx: { userId, channel: 'web' }, ip: meta.ip, traceId, session, p: Object.fromEntries(Object.entries(found.m!.groups ?? {}).map(([k, v]) => [k, decodeURIComponent(v)])),
+      q: found.e.query ? parse(found.e.query, Object.fromEntries(url.searchParams)) : {}, b: found.e.body ? parse(found.e.body, await json(request)) : {},
+      setCookie: token => headers.set('Set-Cookie', `${cookieName}=${token ?? ''}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${token ? LIMITS.sessionDays * 86_400 : 0}${secure ? '; Secure' : ''}`),
+    });
+    const text = JSON.stringify(result);
+    meta.bytes = Buffer.byteLength(text);
+    headers.set('Content-Type', 'application/json');
+    return new Response(text, { headers });
+  }
+  async function oauthRoute(request: Request, url: URL, meta: Meta) {
+    meta.op = `${request.method} ${url.pathname}`;
+    const cors = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', ...SECURITY };
+    try {
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Protocol-Version' } });
+      const info = request.method === 'GET' && oauth.metadata(url.pathname);
+      if (info) return Response.json(info, { headers: cors });
+      if (request.method === 'GET' && url.pathname === '/oauth/authorize') { rate(`authorize:${meta.ip}`, 120, 60); return new Response(null, { status: 303, headers: { Location: await oauth.authorize(url.searchParams), 'Cache-Control': 'no-store' } }); }
+      if (request.method === 'GET' && url.pathname === '/oauth/consent') { await access.sessionUser(cookie(request)); return Response.json(await oauth.consentInfo(url.searchParams.get('id') ?? '')); }
+      if (request.method === 'POST') {
+        const body = await json(request, 16_384);
+        if (url.pathname === '/oauth/consent') { sameOrigin(request); return Response.json(await oauth.consent(await access.sessionUser(cookie(request)), String(body.id), body.approve === true)); }
+        if (url.pathname === '/oauth/register') { rate(`register:${meta.ip}`, 60, 60); return Response.json(await oauth.register(body), { status: 201, headers: cors }); }
+        if (url.pathname === '/oauth/token') return Response.json(await oauth.token(body), { headers: cors });
+        if (url.pathname === '/oauth/revoke') return Response.json(await oauth.revoke(body), { headers: cors });
+      }
+      throw new Fault(404, 'not_found', '');
+    } catch (e) {
+      if (!(e instanceof Fault)) throw e;
+      meta.code = e.code;
+      return url.pathname === '/oauth/consent' ? Response.json({ error: { code: e.code, message: e.message, traceId: meta.traceId, details: {} } }, { status: e.status })
+        : Response.json({ error: e.code, error_description: e.message }, { status: e.status, headers: cors });
+    }
+  }
+  async function mcp(request: Request, meta: Meta) {
+    meta.op = 'mcp';
+    if (request.headers.has('origin')) sameOrigin(request);
+    const userId = await oauth.authenticate(request.headers.get('authorization'));
+    rate(`user:${userId}`, 600, 60);
+    const handler = createMcpHandler(() => createMcp(app, { userId, channel: 'mcp' }, (tool, code) => { meta.op = `mcp.${tool}`; meta.code = code; }), {
+      legacy: 'stateless', responseMode: 'auto', maxRequestBodySize: LIMITS.jsonBytes, onerror: e => log({ level: 'warn', op: 'mcp_protocol', traceId: meta.traceId, error: e.message }) });
+    const response = await handler.fetch(request);
+    if (request.headers.get('mcp-method') === 'subscriptions/listen') return response; // бесконечный поток, SDK закрывает его при отключении клиента
+    const body = response.body ? await response.arrayBuffer() : null;
+    meta.bytes = body?.byteLength;
+    await handler.close();
+    const headers = new Headers(response.headers); headers.set('Cache-Control', 'no-store');
+    return new Response(body, { status: response.status, headers });
+  }
+  async function transfer(request: Request, url: URL, meta: Meta) {
+    meta.op = `${request.method} /files`; // токен из пути в журнал не попадает
+    const f = await files.transfer(url.pathname.slice('/files/'.length), request.method, request.body);
+    if (!f) return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+    return new Response(f.body, { headers: { ...SECURITY, 'Cache-Control': 'no-store', 'Content-Type': f.mime, 'Content-Length': String(f.size), 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}` } });
+  }
+  async function ready() {
+    const check = async (f: () => Promise<unknown>) => { try { await f(); return true; } catch { return false; } };
+    const database = await check(() => o.db.query('select 1 from schema_migrations limit 1')), storage = await check(async () => { const { mkdir, access: can } = await import('node:fs/promises'); await mkdir(o.filesDir, { recursive: true, mode: 0o700 }); await can(o.filesDir, 6); });
+    const queue = database ? (await o.db.query(`select count(*) filter (where status <> 'failed')::int as pending, count(*) filter (where status = 'failed')::int as failed from outbox`))[0] : null;
+    return Response.json({ database, storage, search: o.embedder ? 'hybrid' : 'words', queue }, { status: database && storage ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const publicDir = join(import.meta.dirname, '..', 'public'), assets = new Set(await readdir(publicDir).catch(() => [] as string[]));
+
+  /** Второй аргумент передаёт @hono/node-server. */
+  async function fetch(request: Request, env?: { incoming?: { socket?: { remoteAddress?: string } } }): Promise<Response> {
+    const url = new URL(request.url), meta: Meta = { traceId: randomUUID(), op: 'static', code: 'ok', ip: clientIp(request, env?.incoming?.socket?.remoteAddress, o.proxied) }, started = performance.now();
+    let response: Response;
+    try {
+      const path = url.pathname;
+      if (path.startsWith('/api/v1/')) response = await api(request, url, meta.traceId, meta);
+      else if (path === '/mcp') response = await mcp(request, meta);
+      else if (path.startsWith('/oauth/') || path.startsWith('/.well-known/')) response = await oauthRoute(request, url, meta);
+      else if (path.startsWith('/files/') && ['GET', 'PUT'].includes(request.method)) response = await transfer(request, url, meta);
+      else if (path === '/health') response = Response.json({ ok: true });
+      else if (path === '/ready') response = await ready();
+      else {
+        const name = path === '/' ? 'index.html' : path.slice(1);
+        if (request.method !== 'GET' || !assets.has(name)) throw notFound('Страница не найдена.');
+        response = new Response(await readFile(join(publicDir, name)), { headers: { ...SECURITY, 'Content-Type': MIME[extname(name)] ?? 'application/octet-stream', 'Cache-Control': name.endsWith('.woff2') ? 'public, max-age=31536000, immutable' : 'no-cache' } });
+      }
+    } catch (e) {
+      if (!(e instanceof Fault || e instanceof URIError)) console.error(JSON.stringify({ level: 'error', op: meta.op, traceId: meta.traceId, error: (e as Error).message }));
+      const f = e instanceof Fault ? e : e instanceof URIError ? notFound('Некорректный адрес.') : new Fault(500, 'INTERNAL', 'Внутренняя ошибка. Повторите запрос.');
+      meta.code = f.code;
+      response = Response.json({ error: { code: f.code, message: f.message, traceId: meta.traceId, details: f.details } }, { status: f.status, headers: { 'Cache-Control': 'no-store', ...SECURITY,
+        ...(f.status === 429 ? { 'Retry-After': String(f.details.retryAfter) } : {}),
+        ...(f.status === 401 && url.pathname === '/mcp' ? { 'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp"` } : {}) } });
+    }
+    if (meta.op !== 'static') log({ op: meta.op, status: response.status, code: meta.code, ms: Math.round(performance.now() - started), bytes: meta.bytes, traceId: meta.traceId });
+    return response;
+  }
+  const app = { db: o.db, origin, access, graph, search, files, oauth, fetch, createProject };
+  return app;
+}
+type Meta = { traceId: string; op: string; code: string; ip: string; bytes?: number };
+
+/** Адрес для лимитов. За прокси берётся последний адрес X-Forwarded-For: его дописал сам прокси, остальные клиент может подделать. IPv6 считается подсетью /64. */
+function clientIp(request: Request, socket = '', proxied = false) {
+  const ip = (proxied && request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || socket).replace(/^::ffff:/i, '');
+  return ip.includes(':') ? [...ip.split('::')[0].split(':'), '0', '0', '0', '0'].slice(0, 4).join(':') : ip;
+}
+
+function parse(schema: NonNullable<Endpoint['body']>, input: unknown) {
+  const r = schema.safeParse(input);
+  if (r.success) return r.data as any;
+  const issue = r.error.issues[0];
+  throw new Fault(422, 'VALIDATION', `Проверьте поле «${issue.path.join('.') || 'запрос'}»: ${issue.message}`, { path: issue.path.join('.'), issues: r.error.issues.slice(0, 10).map(i => ({ path: i.path.join('.'), message: i.message })) });
+}
+async function json(request: Request, max = LIMITS.jsonBytes): Promise<any> {
+  const chunks: Uint8Array[] = []; let size = 0;
+  for await (const chunk of request.body ?? []) { size += chunk.length; if (size > max) throw new Fault(413, 'TOO_LARGE', 'Слишком большой запрос.'); chunks.push(chunk); }
+  const raw = Buffer.concat(chunks).toString(), type = request.headers.get('content-type')?.split(';')[0];
+  if (type === 'application/x-www-form-urlencoded') return Object.fromEntries(new URLSearchParams(raw));
+  try { const v = JSON.parse(raw); if (type === 'application/json' && v && typeof v === 'object') return v; } catch { /* ниже */ }
+  throw new Fault(422, 'VALIDATION', 'Нужен корректный JSON с Content-Type: application/json.');
+}
