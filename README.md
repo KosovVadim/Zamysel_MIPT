@@ -101,7 +101,7 @@ npm run import -- --as anna.demo --project <ID проекта> --source "Дем�
 
 ## Разработка
 
-GitHub Actions проверяет каждый PR в `main` и каждый коммит в `main`. После подключения репозитория и включения **Wait for CI** Railway развёртывает прошедшие CI коммиты. Параметры сборки, миграций и проверки готовности заданы в [railway.toml](railway.toml). [Настройка Railway](docs/deploy.md#railway-через-github-actions)
+GitHub Actions проверяет каждый PR в `main` и каждый коммит в `main`. После настройки Railway задание **Deploy to Railway** публикует текущий коммит `main` только после успешной проверки **Tests and container**. Параметры сборки, миграций и проверки готовности заданы в [railway.toml](railway.toml). [Настройка Railway](docs/deploy.md#railway-через-github-actions)
 
 ```bash
 npm run check         # типы, тесты на PGlite и настоящем Postgres, интерфейс в Chromium
