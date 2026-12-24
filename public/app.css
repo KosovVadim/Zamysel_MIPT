@@ -188,6 +188,13 @@ select.input { appearance: none; padding-right: 2.5rem; background-image: url("d
 .gate h1 { font-size: var(--t-head); letter-spacing: -.01em; }
 .gate > p, .settings p { color: var(--muted); }
 .social-sign-in { margin-top: var(--s5); }
+.privacy-link { display: inline-block; margin-top: var(--s4); font-size: var(--t-label); text-decoration: underline; }
+.privacy-page { overflow: auto; }
+.privacy-document { max-width: 43rem; margin: auto; padding: var(--s6) var(--s5); display: grid; gap: var(--s5); }
+.privacy-document h1 { font-size: var(--t-head); }
+.privacy-document section { display: grid; gap: var(--s2); }
+.privacy-document h2 { font-size: var(--t-title); }
+.privacy-document p { color: var(--muted); }
 .settings { display: grid; gap: var(--s6); }
 .settings section { display: grid; gap: var(--s3); justify-items: start; }
 .settings h2 { font-size: var(--t-title); }
