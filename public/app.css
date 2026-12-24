@@ -187,6 +187,7 @@ select.input { appearance: none; padding-right: 2.5rem; background-image: url("d
 .gate { max-width: 26rem; margin: auto; padding: calc(var(--s6) + env(safe-area-inset-top)) var(--s5) var(--s6); display: grid; gap: var(--s5); }
 .gate h1 { font-size: var(--t-head); letter-spacing: -.01em; }
 .gate > p, .settings p { color: var(--muted); }
+.social-sign-in { margin-top: var(--s5); }
 .settings { display: grid; gap: var(--s6); }
 .settings section { display: grid; gap: var(--s3); justify-items: start; }
 .settings h2 { font-size: var(--t-title); }

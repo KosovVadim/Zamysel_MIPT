@@ -68,9 +68,17 @@ export class Access {
     await this.previewInvite(input.token);
     return this.createUser(input);
   }
+  async signInWithProvider(provider: 'github' | 'google', subject: string, name: string) {
+    const id = randomUUID();
+    const [user] = await this.db.query<{ id: string; name: string; login: string }>(`
+      insert into users(id, login, name, auth_provider, auth_subject) values ($1,$2,$3,$4,$5)
+      on conflict (auth_provider, auth_subject) do update set auth_subject = excluded.auth_subject
+      returning id, name, login`, [id, `${provider}-${id}`, name, provider, subject]);
+    return user;
+  }
   async login(login: string, password: string) {
-    const [u] = await this.db.query<{ id: string; name: string; login: string; password_hash: string }>('select id, name, login, password_hash from users where login = $1', [login]);
-    if (!await verifyPassword(password, u?.password_hash ?? await nobody) || !u) throw new Fault(401, 'UNAUTHORIZED', 'Неверный логин или пароль.');
+    const [u] = await this.db.query<{ id: string; name: string; login: string; password_hash: string | null }>('select id, name, login, password_hash from users where login = $1', [login]);
+    if (!await verifyPassword(password, u?.password_hash ?? await nobody) || !u?.password_hash) throw new Fault(401, 'UNAUTHORIZED', 'Неверный логин или пароль.');
     return { id: u.id, name: u.name, login: u.login };
   }
   async openSession(userId: string) {

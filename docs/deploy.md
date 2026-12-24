@@ -68,3 +68,18 @@ curl --fail https://zamysel.example.org/ready
 После подключения новые коммиты в `main` проходят тесты, миграции и проверку готовности без ручного запуска деплоя. Для гибридного поиска загрузите модель командой `npm run model` в работающем контейнере, задайте `EMBEDDINGS=local` и проверьте поле `search` в `/ready`.
 
 Документация: [Railway CLI в CI](https://docs.railway.com/cli/deploying), [конфигурация Railway](https://docs.railway.com/config-as-code), [права тома](https://docs.railway.com/volumes).
+
+## Вход через GitHub и Google
+
+В настройках OAuth-приложения GitHub или веб-клиента Google укажите точный адрес возврата от `PUBLIC_URL` приложения. Для теста и production удобно использовать разные OAuth-клиенты.
+
+| Провайдер | Адрес возврата | Переменные сервиса приложения |
+| --- | --- | --- |
+| GitHub | `<PUBLIC_URL>/auth/social/github/callback` | `AUTH_GITHUB_CLIENT_ID`, `AUTH_GITHUB_CLIENT_SECRET` |
+| Google | `<PUBLIC_URL>/auth/social/google/callback` | `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` |
+
+Кнопка входа появляется при наличии обоих значений провайдера. Храните секреты в переменных Railway. После выкладки откройте форму входа в отдельном сеансе, проверьте вход новым и возвращающимся пользователем, создание собственного проекта и вступление по приглашению.
+
+Первый вход через провайдера создаёт личную учётную запись с пустым списком проектов. Пользователь может создать свой проект или принять приглашение. GitHub и Google идентифицируют аккаунты по своим постоянным идентификаторам. Для существующей учётной записи с паролем сохраняется прежний вход.
+
+[Создание OAuth-приложения GitHub](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) · [Настройка OpenID Connect Google](https://developers.google.com/identity/openid-connect/openid-connect)

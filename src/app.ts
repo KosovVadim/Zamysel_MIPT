@@ -13,16 +13,22 @@ import { createMcp } from './mcp.ts';
 import { nodeList, queue, nodeContext } from './nodes.ts';
 import { OAuth } from './oauth.ts';
 import { Search } from './search.ts';
+import { SocialSignIn, socialProviders, type SocialSignInConfig } from './social-sign-in.ts';
 
 export type App = Awaited<ReturnType<typeof createApp>>;
 type Call = { ctx: Ctx; ip: string; p: Record<string, string>; q: any; b: any; traceId: string; session?: string; setCookie(token: string | null): void };
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 
-export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; log?: (e: Record<string, unknown>) => void }) {
+export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; log?: (e: Record<string, unknown>) => void; socialSignIn?: SocialSignInConfig; providerFetch?: typeof globalThis.fetch }) {
   const origin = new URL(o.publicUrl).origin, secure = origin.startsWith('https:'), log = o.log ?? (() => {});
   const cookieName = secure ? '__Host-zamysel_session' : 'zamysel_session';
+  const socialCookie = secure ? '__Host-zamysel_social' : 'zamysel_social';
+  const cookieValue = (name: string, value: string | null, maxAge: number, sameSite: 'Strict' | 'Lax') =>
+    `${name}=${value ?? ''}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${value ? maxAge : 0}${secure ? '; Secure' : ''}`;
+  const sessionCookie = (value: string | null) => cookieValue(cookieName, value, LIMITS.sessionDays * 86_400, 'Strict');
   const access = new Access(o.db, origin, o.secret), graph = new Graph(o.db), search = new Search(o.db, o.embedder), oauth = new OAuth(o.db, access, origin);
+  const social = new SocialSignIn(o.db, access, origin, o.socialSignIn ?? {}, o.providerFetch);
   const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
   graph.onWrite = () => files.kick();
   files.log = log;
@@ -33,6 +39,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
   };
 
   const handlers: Record<EndpointKey, (c: Call) => Promise<unknown>> = {
+    'GET /auth/providers': async () => ({ providers: social.enabled() }),
     'POST /auth/register': async ({ b, setCookie }) => { const user = await access.register(b); setCookie(await access.openSession(user.id)); return { user }; },
     'POST /auth/login': async ({ b, ip, setCookie }) => { rate(`login:${b.login}:${ip}`, 10, 300); const user = await access.login(b.login, b.password); setCookie(await access.openSession(user.id)); return { user }; },
     'POST /auth/logout': async ({ session, setCookie }) => { await access.closeSession(session); setCookie(null); return { ok: true }; },
@@ -75,7 +82,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (!w || w.until < now) { windows.set(key, { n: 1, until: now + seconds * 1000 }); return; }
     if (++w.n > max) throw new Fault(429, 'RATE_LIMITED', 'Слишком много запросов. Подождите немного.', { retryAfter: Math.ceil((w.until - now) / 1000) });
   }
-  const cookie = (r: Request) => r.headers.get('cookie')?.split(';').map(c => c.trim()).find(c => c.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+  const cookie = (r: Request, name = cookieName) => r.headers.get('cookie')?.split(';').map(c => c.trim()).find(c => c.startsWith(`${name}=`))?.slice(name.length + 1);
   const sameOrigin = (r: Request) => { if (r.headers.get('origin') !== origin) throw new Fault(403, 'INVALID_ORIGIN', `Откройте приложение по адресу ${origin}.`); };
 
   async function api(request: Request, url: URL, traceId: string, meta: Meta) {
@@ -91,12 +98,33 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     const result = await handlers[found.key]({
       ctx: { userId, channel: 'web' }, ip: meta.ip, traceId, session, p: Object.fromEntries(Object.entries(found.m!.groups ?? {}).map(([k, v]) => [k, decodeURIComponent(v)])),
       q: found.e.query ? parse(found.e.query, Object.fromEntries(url.searchParams)) : {}, b: found.e.body ? parse(found.e.body, await json(request)) : {},
-      setCookie: token => headers.set('Set-Cookie', `${cookieName}=${token ?? ''}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${token ? LIMITS.sessionDays * 86_400 : 0}${secure ? '; Secure' : ''}`),
+      setCookie: token => headers.set('Set-Cookie', sessionCookie(token)),
     });
     const text = JSON.stringify(result);
     meta.bytes = Buffer.byteLength(text);
     headers.set('Content-Type', 'application/json');
     return new Response(text, { headers });
+  }
+  async function socialRoute(request: Request, url: URL, meta: Meta) {
+    const [, name, action] = /^\/auth\/social\/([^/]+)\/(start|callback)$/.exec(url.pathname) ?? [];
+    const provider = socialProviders.find(value => value === name);
+    if (request.method !== 'GET' || !provider || !social.enabled().includes(provider)) throw notFound();
+    meta.op = `social_sign_in.${provider}.${action}`;
+    rate(`${meta.op}:${meta.ip}`, 40, 600);
+    const headers = new Headers({ 'Cache-Control': 'no-store', ...SECURITY });
+    if (action === 'start') {
+      const { location, browser } = await social.start(provider, url.searchParams.get('return_to'));
+      headers.set('Location', location);
+      headers.set('Set-Cookie', cookieValue(socialCookie, browser, 600, 'Lax'));
+    } else {
+      const { location, token } = await social.finish(provider, url.searchParams, cookie(request, socialCookie));
+      headers.set('Location', location);
+      if (token) {
+        headers.append('Set-Cookie', sessionCookie(token));
+        headers.append('Set-Cookie', cookieValue(socialCookie, null, 0, 'Lax'));
+      }
+    }
+    return new Response(null, { status: 303, headers });
   }
   async function oauthRoute(request: Request, url: URL, meta: Meta) {
     meta.op = `${request.method} ${url.pathname}`;
@@ -158,6 +186,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     try {
       const path = url.pathname;
       if (path.startsWith('/api/v1/')) response = await api(request, url, meta.traceId, meta);
+      else if (path.startsWith('/auth/social/')) response = await socialRoute(request, url, meta);
       else if (path === '/mcp') response = await mcp(request, meta);
       else if (path.startsWith('/oauth/') || path.startsWith('/.well-known/')) response = await oauthRoute(request, url, meta);
       else if (path.startsWith('/files/') && ['GET', 'PUT'].includes(request.method)) response = await transfer(request, url, meta);
