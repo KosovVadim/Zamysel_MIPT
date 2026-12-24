@@ -23,7 +23,7 @@ before(async () => {
   pointer = await page.click('button', { timeout: 1500 }).then(() => true, () => false); await page.close();
   if (!pointer) console.log('# сборка браузера не принимает указатель: нажатия программные');
 });
-after(() => browser.close());
+after(() => browser?.close());
 
 /** Отдельный сервер и база на каждый тест, поэтому тесты идут одновременно и не мешают друг другу. */
 async function world(): Promise<World> {
@@ -61,6 +61,28 @@ async function sound(page: Page, where: string) {
 }
 
 describe('интерфейс', { concurrency: 4 }, () => {
+  test('связанный контекст задачи сохраняется и попадает в сводку для коллеги', async () => {
+    const w = await world();
+    try {
+      const { page, context } = await phone(w, 'anna');
+      try {
+        const entry = await task(w, 'Провести первую встречу');
+        await page.goto(`/#/p/${w.demo.projectId}/o/${entry.id}`);
+        await page.click('button:has-text("Связать с контекстом")');
+        await page.fill('[aria-label="Найти контекст задачи"]', 'Мария Орлова');
+        await page.click('[role=dialog] button:has-text("Найти")');
+        await page.click('[role=dialog] button:has-text("Мария Орлова")');
+        await page.waitForSelector('.card a:has-text("Мария Орлова")');
+        const linked = await w.app.graph.get(w.demo.ctx.boris, w.demo.projectId, entry.id);
+        const expert = linked.links.find(link => link.title === 'Мария Орлова');
+        assert.ok(expert);
+        await page.click('button:has-text("Передать задачу")');
+        const summary = await page.inputValue('[aria-label="Сводка задачи"]');
+        assert.ok(summary.includes(`${w.origin}/#/p/${w.demo.projectId}/o/${expert.toId}`));
+        assert.match(summary, /Статус: Готово/);
+      } finally { await context.close(); }
+    } finally { await w.stop(); }
+  });
   for (const width of [360, 430]) test(`A12: навигация и слои, ${width} px`, async () => {
     const w = await world();
     try {

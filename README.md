@@ -58,6 +58,8 @@ codex mcp add zamysel --url http://localhost:3000/mcp
 
 ## Пустая рабочая среда
 
+Для запуска приложения и PostgreSQL контейнерами используйте [инструкцию по Docker Compose и HTTPS](docs/deploy.md).
+
 Нужны Postgres с локалью UTF-8 (проверено на версии 19), закрытая папка для файлов и обратный прокси с TLS. При локали `C` поиск не различает регистр кириллицы. Прокси должен дописывать адрес клиента в `X-Forwarded-For`: по нему считаются лимиты входа, регистрации и приглашений.
 
 1. Заполните `.env` по образцу [.env.example](.env.example): `ZAMYSEL_MODE=production`, `DATABASE_URL`, `APP_SECRET`, `PUBLIC_URL`, `FILES_DIR`.
