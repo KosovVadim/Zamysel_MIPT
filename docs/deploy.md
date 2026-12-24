@@ -56,15 +56,15 @@ curl --fail https://zamysel.example.org/ready
 
 ## Railway через GitHub Actions
 
-При открытии PR в `main` и при каждой отправке коммита в `main` GitHub запускает CI. Он проверяет типы, PGlite, PostgreSQL, Chromium и сборку Docker-образа. Railway собирает образ из того же Dockerfile. Перед выпуском Railway выполняет `npm run migrate` и ждёт успешного ответа `/ready`. Эти параметры заданы в `railway.toml`.
+При каждом push в `main` и при ручном запуске **CI → Run workflow** на `main` GitHub Actions проверяет типы, PGlite, PostgreSQL, Chromium и сборку Docker. Задание **Deploy to Railway** запускается только после успеха **Tests and container**. Для pull request выполняются только проверки. Повтор старого запуска не откатывает приложение. Перед отправкой GitHub сверяет SHA с текущей вершиной `main`.
 
-Первоначальная настройка проекта Railway выполняется один раз:
-
-1. Создайте PostgreSQL и сервис приложения. Подключите к приложению этот репозиторий и ветку `main`. Включите **Wait for CI**. На стороне GitHub назначьте проверку **Tests and container** обязательной для слияния в `main`, если у вас есть права администратора репозитория.
+1. Создайте PostgreSQL и отдельный сервис приложения в постоянном окружении Railway. Для этого способа публикации используйте пустой сервис с загрузкой через CLI. Чтобы не запускать два деплоя одного коммита, отключите автоматическую публикацию напрямую из GitHub в настройках Railway, если она была включена.
 2. Создайте HTTPS-адрес приложения в Railway. Задайте переменные сервиса: `ZAMYSEL_MODE=production`, `PUBLIC_URL` с точным HTTPS-адресом, `DATABASE_URL` как ссылку на приватную переменную базы, `APP_SECRET` (стабильный секрет от 32 символов) и `EMBEDDINGS=off` для минимальной конфигурации.
 3. Подключите постоянный том приложения по пути `/var/lib/zamysel`. Задайте `RAILWAY_RUN_UID=0`, чтобы процесс мог писать в том Railway. База использует собственный том. На плане с одним постоянным томом полноценному стенду понадобится отдельное постоянное хранилище для одного из сервисов. Перед подключением тарифа проверьте его лимиты и стоимость.
-4. После первого запуска создайте владельца командой `npm run user -- --login ivanova --name "Анна Иванова"` в контейнере приложения. Пароль передайте лично. MCP-адрес сервиса — `<PUBLIC_URL>/mcp`.
+4. В Railway создайте Project Token для этого окружения. В GitHub откройте **Settings → Secrets and variables → Actions**. Сначала сохраните токен в [секрете репозитория](https://github.com/KosovVadim/Zamysel_MIPT/settings/secrets/actions) `RAILWAY_TOKEN`. Затем задайте [переменную репозитория](https://github.com/KosovVadim/Zamysel_MIPT/settings/variables/actions) `RAILWAY_SERVICE_ID` со значением ID сервиса приложения. Пока ID не задан, GitHub пропускает деплой с предупреждением. Если ID задан, а токена нет, деплой завершится ошибкой.
+5. Для первой выкладки откройте [CI](https://github.com/KosovVadim/Zamysel_MIPT/actions/workflows/ci.yml), выберите **Run workflow** и ветку `main`. Проверьте результат задания **Deploy to Railway** и ответ `GET /ready`. Railway собирает Dockerfile из файлов проверенного коммита, выполняет `npm run migrate` и проверяет `/ready` по правилам `railway.toml`.
+6. После первого запуска создайте владельца командой `npm run user -- --login ivanova --name "Анна Иванова"` в контейнере приложения. Пароль передайте лично. MCP-адрес сервиса — `<PUBLIC_URL>/mcp`.
 
 После подключения новые коммиты в `main` проходят тесты, миграции и проверку готовности без ручного запуска деплоя. Для гибридного поиска загрузите модель командой `npm run model` в работающем контейнере, задайте `EMBEDDINGS=local` и проверьте поле `search` в `/ready`.
 
-Документация: [Wait for CI](https://docs.railway.com/deployments/github-autodeploys), [конфигурация Railway](https://docs.railway.com/config-as-code), [права тома](https://docs.railway.com/volumes).
+Документация: [Railway CLI в CI](https://docs.railway.com/cli/deploying), [конфигурация Railway](https://docs.railway.com/config-as-code), [права тома](https://docs.railway.com/volumes).
