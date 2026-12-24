@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { openDatabase } from './db.ts';
 import { localEmbedder } from './embeddings.ts';
+import { socialProviders, type SocialSignInConfig } from './social-sign-in.ts';
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const mode = env.ZAMYSEL_MODE || 'local';
@@ -14,7 +15,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     if (!publicUrl.startsWith('https://')) throw new Error('PUBLIC_URL в production должен начинаться с https://');
     if (env.APP_SECRET!.length < 32) throw new Error('APP_SECRET должен быть не короче 32 символов');
   }
-  return { mode, port, publicUrl, dataDir, host: env.HOST || '127.0.0.1', databaseUrl: env.DATABASE_URL || undefined, secret: env.APP_SECRET || undefined,
+  const socialSignIn: SocialSignInConfig = {};
+  for (const provider of socialProviders) {
+    const prefix = `AUTH_${provider.toUpperCase()}`;
+    const clientId = env[`${prefix}_CLIENT_ID`]?.trim(), clientSecret = env[`${prefix}_CLIENT_SECRET`]?.trim();
+    if (clientId && clientSecret) socialSignIn[provider] = { clientId, clientSecret };
+  }
+  return { mode, port, publicUrl, dataDir, host: env.HOST || '127.0.0.1', databaseUrl: env.DATABASE_URL || undefined, secret: env.APP_SECRET || undefined, socialSignIn,
     filesDir: resolve(env.FILES_DIR || join(dataDir, 'files')), modelsDir: resolve(env.MODELS_DIR || '.models'), embeddings: env.EMBEDDINGS || 'local' };
 }
 export async function createRuntime(config = readConfig(), log?: (e: Record<string, unknown>) => void) {
@@ -27,6 +34,6 @@ export async function createRuntime(config = readConfig(), log?: (e: Record<stri
   }
   const embedder = config.embeddings === 'off' ? null : await localEmbedder(config.modelsDir).catch(e => { console.error(`Поиск по смыслу выключен: ${(e as Error).message}`); return null; });
   const db = await openDatabase({ url: config.databaseUrl, dataDir: config.dataDir });
-  const app = await createApp({ db, publicUrl: config.publicUrl, secret, filesDir: config.filesDir, embedder, log, proxied: config.mode === 'production' });
+  const app = await createApp({ db, publicUrl: config.publicUrl, secret, filesDir: config.filesDir, embedder, log, proxied: config.mode === 'production', socialSignIn: config.socialSignIn });
   return { app, db, config, close: async () => { await app.files.stop(); await db.close(); } };
 }

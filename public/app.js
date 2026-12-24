@@ -557,12 +557,22 @@ const gate = (title, ...kids) => { stack.length = 0; const t = heading(title); r
 function credentials(token, done) {
   let fresh = !!token;
   const box = h('div', {}), field = (label, name, a, hint) => h('label', {}, label, h('input', { class: 'input', name, required: true, ...a }), hint && h('small', {}, hint));
+  const url = new URL(location.href), failed = url.searchParams.get('signin_error') === '1';
+  if (failed) { url.searchParams.delete('signin_error'); history.replaceState(history.state, '', url); }
+  const social = h('div', { class: 'form social-sign-in', hidden: true, role: 'group', 'aria-label': 'Вход через другие сервисы' });
+  api('GET', '/auth/providers').then(({ providers }) => {
+    const labels = { github: 'GitHub', google: 'Google' };
+    const query = new URLSearchParams({ return_to: url.pathname + url.search + url.hash });
+    social.replaceChildren(...providers.map(p =>
+      h('a', { class: 'btn wide', href: `/auth/social/${p}/start?${query}` }, `Войти через ${labels[p]}`)));
+    social.hidden = social.childElementCount === 0;
+  }).catch(() => {});
   const show = () => {
-    const error = h('p', { class: 'error', role: 'alert' });
+    const error = h('p', { class: 'error', role: 'alert' }, failed ? 'Не удалось войти через внешний сервис. Попробуйте ещё раз.' : '');
     box.replaceChildren(h('form', { class: 'form', onsubmit: e => { e.preventDefault(); error.textContent = ''; const v = Object.fromEntries(new FormData(e.currentTarget)); busy(e.submitter, async () => { await api('POST', fresh ? '/auth/register' : '/auth/login', fresh ? { ...v, token } : v); await done(); }, x => { error.textContent = x.message; }); } },
       fresh && field('Имя и фамилия', 'name', { autocomplete: 'name', maxlength: 120 }, 'Так вас увидят участники проекта'), field('Логин', 'login', { autocomplete: 'username', autocapitalize: 'none', minlength: 3, maxlength: 120, spellcheck: 'false' }),
       field('Пароль', 'password', { type: 'password', autocomplete: fresh ? 'new-password' : 'current-password', maxlength: 200, ...(fresh ? { minlength: 10 } : {}) }, fresh && 'Не короче 10 символов'), error, h('button', { class: 'btn main wide' }, fresh ? 'Создать учётную запись' : 'Войти'),
-      token && h('button', { type: 'button', class: 'btn quiet', onclick: () => { fresh = !fresh; show(); } }, fresh ? 'У меня уже есть учётная запись' : 'Создать новую учётную запись')));
+      token && h('button', { type: 'button', class: 'btn quiet', onclick: () => { fresh = !fresh; show(); } }, fresh ? 'У меня уже есть учётная запись' : 'Создать новую учётную запись')), social);
   };
   show(); return box;
 }
@@ -603,7 +613,7 @@ async function boot() {
   if (consent) return consentGate(consent);
   if (sessionStorage.getItem('invite')) return inviteGate(sessionStorage.getItem('invite'));
   try { me = await whoami(); } catch (e) { return gate('Нет связи', h('p', {}, e.message), h('button', { type: 'button', class: 'btn', onclick: boot }, 'Повторить')); }
-  if (!me) return gate('Физтех.Замысел', h('p', {}, 'Общая память проекта для команды и личных ассистентов. Новым участникам нужна ссылка-приглашение.'), credentials(null, boot));
+  if (!me) return gate('Физтех.Замысел', h('p', {}, 'Войдите, чтобы создать свой проект. Чтобы вступить в проект команды, откройте приглашение.'), credentials(null, boot));
   root.replaceChildren(); stack.length = 0; projects.clear();
   const depth = here();
   if (!history.state) history.replaceState({ depth: 0 }, '', location.hash || '#/');

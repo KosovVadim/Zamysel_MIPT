@@ -133,6 +133,8 @@ const password = z.string().min(10).max(200);
 export type Endpoint = { summary: string; public?: boolean; query?: z.ZodObject; body?: z.ZodType; response: z.ZodType };
 const P = '/projects/{projectId}';
 export const endpoints = {
+  'GET /auth/providers': { summary: 'Доступные способы входа через внешние сервисы', public: true,
+    response: z.object({ providers: z.array(z.enum(['github', 'google'])) }) },
   'POST /auth/register': { summary: 'Создать учётную запись по действующему приглашению. Приглашение не расходуется', public: true,
     body: z.strictObject({ token: z.string().max(200), name: z.string().trim().min(1).max(120), login, password }), response: z.object({ user }) },
   'POST /auth/login': { summary: 'Войти', public: true, body: z.strictObject({ login, password: z.string().max(200) }), response: z.object({ user }) },
