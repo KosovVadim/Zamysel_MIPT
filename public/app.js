@@ -987,6 +987,7 @@ function openProject(id, depth, onboard = false) {
     const owner = p.manifest.role === 'owner';
     panel.replaceChildren(
       ...[
+        id === 'd019e098-cc01-4271-a1c4-4ceea10d86d8' && option('node', 'Чат с Инфоботом', () => location.assign('/infobot.html')),
         option('history', 'История проекта', () => activity(p)),
         owner && option('edit', 'Изменить проект', () => newProject(menu, p)),
         owner && option('copy', 'Пригласить по ссылке', () => inviteSheet(p)),

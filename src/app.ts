@@ -8,6 +8,7 @@ import { endpoints, Fault, LIMITS, notFound, type Endpoint, type EndpointKey } f
 import type { Database } from './db.ts';
 import type { Embedder } from './embeddings.ts';
 import { Files } from './files.ts';
+import { chat } from './infobot.ts';
 import { Graph } from './graph.ts';
 import { createMcp } from './mcp.ts';
 import { nodeList, queue, nodeContext } from './nodes.ts';
@@ -199,6 +200,21 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       else if (path === '/mcp') response = await mcp(request, meta);
       else if (path.startsWith('/oauth/') || path.startsWith('/.well-known/')) response = await oauthRoute(request, url, meta);
       else if (path.startsWith('/files/') && ['GET', 'PUT'].includes(request.method)) response = await transfer(request, url, meta);
+      else if (path === '/infobot' && request.method === 'POST') {
+        meta.op = 'infobot';
+        sameOrigin(request);
+        rate('bot-read:'+meta.ip, 150, 60);
+        const body = await json(request, 3000);
+        if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          (body.question !== undefined && (typeof body.question !== 'string' || typeof body.requestId !== 'string')))
+          throw new Fault(422, 'VALIDATION', 'Проверьте вопрос.');
+        if (body.question !== undefined) {
+          rate('bot-ask:'+meta.ip, 6, 60);
+          rate('bot-queue', 30, 600);
+        }
+        const data = await chat(o.db, graph, request.headers.get('X-Chat-Key') ?? '', () => access.sessionUser(cookie(request)), body, meta.traceId);
+        response = Response.json(data, { headers: { ...SECURITY, 'Cache-Control':'no-store' } });
+      }
       else if (path === '/health') response = Response.json({ ok: true });
       else if (path === '/ready') response = await ready();
       else {
