@@ -23,7 +23,6 @@ start_service() {
         export STATE_DIRECTORY="$1/var/lib/zamysel-nano/state"
         exec /usr/sbin/chroot --userspec=61043:61043 / "$1/lib/ld-musl-aarch64.so.1" --library-path "$1/lib:$1/usr/lib" "$1/usr/bin/node" --no-warnings "$1/var/lib/zamysel-nano/agent.mjs"
     ' nano "$root"
-    procd_set_param env RELAY=192.168.0.105
     procd_set_param respawn 3600 10 0
     procd_set_param stdout 1
     procd_set_param stderr 1

@@ -60,6 +60,23 @@ export async function answer(id,question,docs) {
   const previous=db.prepare('SELECT report FROM answers WHERE id=?').get(id)
   if(previous) return previous.report
   const chunks=await index(docs)
+  // A strong match for the second half must not displace the first topic.
+  const clauses=question.split(/\s+(?:и|а также)\s+(?=(?:кто|что|как|когда|где|зачем|сколько|како|каки|чей|почему))/iu).slice(0,4)
+  const bestByClause=[]
+  if(clauses.length>1 && chunks.length){
+    for(const clause of clauses){
+      const vector=await encode('query: '+clause)
+      const words=terms(clause)
+      let highest=-Infinity, best
+      for(const chunk of chunks){
+        const present=terms(chunk.title+' '+chunk.body)
+        const score=chunk.vector.reduce((sum,n,i)=>sum+n*vector[i],0)+
+          0.12*[...words].filter(word=>present.has(word)).length
+        if(score>highest){highest=score;best=chunk}
+      }
+      bestByClause.push(best)
+    }
+  }
   const query=await encode('query: '+question)
   const keys=terms(question)
   for(const c of chunks) {
@@ -69,8 +86,9 @@ export async function answer(id,question,docs) {
   }
   chunks.sort((a,b)=>b.score-a.score)
   const math=/\d+\s*(лекц|видео|запис|заняти)/iu.test(question)
-  const selected=chunks.filter((c,i)=>i===0 || c.score>=chunks[0].score-0.09 ||
-    (math && /ГБ|резерв \d+%/iu.test(c.body))).slice(0,4)
+  const candidates=chunks.filter((c,i)=>i===0 || c.score>=chunks[0].score-0.09 ||
+    (math && /ГБ|резерв \d+%/iu.test(c.body)))
+  const selected=[...new Set([...bestByClause,...candidates])].slice(0,4)
   // Only cite passages actually included in the prompt.
   let remaining=1650
   for(const [i,chunk] of selected.entries()){
@@ -84,7 +102,7 @@ export async function answer(id,question,docs) {
   let text='В материалах проекта нет ответа на этот вопрос.'
   if (selected.length && !calculation) {
     // Preserve dates and order of actions by having the model select evidence verbatim.
-    const temporal=/когда|срок|после|перед|времени|до публикац|через сколько|порядок|как часто/iu.test(question)
+    const temporal=clauses.length>1 || /когда|срок|после|перед|времени|до публикац|через сколько|порядок|как часто/iu.test(question)
     const sentences=selected.flatMap(c=>c.body.split(/(?<=[.!?])\s+/u)).filter(Boolean)
     const evidence=temporal?sentences.map((s,i)=>(i+1)+'. '+s).join('\n'):context
     const prompt=temporal?

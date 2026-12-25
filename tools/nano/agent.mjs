@@ -1,4 +1,5 @@
 import https from 'node:https'
+import { checkServerIdentity } from 'node:tls'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 if(process.env.STATE_DIRECTORY) process.chdir(process.env.STATE_DIRECTORY)
@@ -8,10 +9,26 @@ const {login,password,id,node} = JSON.parse(readFileSync('account.json'))
 const host='zamysel-production.up.railway.app'
 const project='/projects/'+id
 let cookie=''
-function api(path,body) {
+async function api(path,body) {
+  // A new connection can time out even when the next one works. Mutations
+  // carry stable request IDs, so a retry cannot finish the same job twice.
+  for(let attempt=0;;attempt++){
+    try { return await request(path,body) }
+    catch(error) {
+      if(attempt>=3 || !['ETIMEDOUT','ECONNRESET','EAI_AGAIN','ENETUNREACH','EHOSTUNREACH'].includes(error.code))throw error
+      await sleep(500*(attempt+1))
+    }
+  }
+}
+function request(path,body) {
   return new Promise((resolve,reject)=>{
     const req=https.request({
-      hostname:process.env.RELAY || host,port:process.env.RELAY?15444:443,servername:host,
+      hostname:host, port:443,
+      // Railway отвечает общим сертификатом *.up.railway.app. На линии Nano
+      // согласование с SNI зависает. Проверяем сертификат по полному имени сервиса.
+      servername:'', rejectUnauthorized:true,
+      checkServerIdentity:(_,cert)=>checkServerIdentity(host,cert),
+      signal:AbortSignal.timeout(20000),
       path:'/api/v1'+path,method:body?'POST':'GET',
       headers:{host,origin:'https://'+host,cookie,'content-type':'application/json'}
     },res=>{
@@ -26,7 +43,13 @@ function api(path,body) {
       })
       res.on('error',reject)
     })
-    req.setTimeout(20000,()=>req.destroy(Error('timeout')))
+    req.on('socket',socket=>{
+      if(!socket.connecting)return
+      const deadline=setTimeout(()=>req.destroy(Object.assign(Error('Railway connect timeout'),{code:'ETIMEDOUT'})),4500)
+      const clear=()=>clearTimeout(deadline)
+      socket.once('secureConnect',clear)
+      socket.once('close',clear)
+    })
     req.on('error',reject)
     req.end(body?JSON.stringify(body):undefined)
   })
