@@ -829,7 +829,7 @@ button:active:not(:disabled) {
  .globalFind {left:50%;translate:-50% 0;width:clamp(340px,25.5vw,550px);padding:0 19px;color:#999ba0;font-size:clamp(14px,.95vw,18px)}
  kbd{margin-left:auto;font:inherit;color:#98999c;white-space:nowrap}
  .hub>.cap,.hub>.dock,.hub .addTile{display:none}
- .hub>.scroll,.room>.middle {position:absolute;inset:max(98px,15vh) 0 max(95px,16.8vh);width:var(--work);margin:auto;border-radius:clamp(30px,2.55vw,60px);padding:clamp(20px,2vw,40px);background:#f6f6f6}
+ .hub>.scroll,.room>.middle {position:absolute;inset:max(98px,15vh) 0 max(95px,16.8vh);width:var(--work);margin:auto;padding:clamp(20px,2vw,40px);background:transparent}
  .room>.middle .column {max-width:none;padding:0}
  .room>.cap {position:absolute;top:var(--edgePC);right:var(--edgePC);width:auto;margin:0;padding:0}
  .room>.cap h1{display:none}
@@ -885,4 +885,13 @@ button:active:not(:disabled) {
   .hub .mosaic {display:flex;align-items:center;justify-content:center;height:100%}
   .hub .gallery:has(.projectPrompt) {height:100%}
   .projectPrompt {display:block;color:#77797d;font-size:18px;font-weight:600}
+}
+
+@media(min-width:960px){
+ .room>.cap,.room>.dock>.orb{display:none}
+ .sheet.palette>.body{min-height:0;overflow:hidden}
+ .palette>.body>.found{position:static;flex:0 1 auto;min-height:0;overflow:auto;background:transparent;overscroll-behavior:contain}
+ .palette .found .row{white-space:normal;overflow-wrap:anywhere;height:auto;padding:14px 16px}
+ .palette .found .row p{display:block;white-space:normal;overflow:visible;line-height:1.5;-webkit-line-clamp:unset}
+ .room>.middle :is(.roster,.records){zoom:.89}
 }
