@@ -29,18 +29,38 @@ function split(text) {
   }
   return chunks
 }
-async function index(docs) {
-  const chunks=[]
-  for (const doc of docs) {
-    for(const body of split(doc.body)) {
-      const hash=createHash('sha256').update(JSON.stringify(['e5-small-q8',doc.id,doc.version,doc.title,body])).digest('hex')
-      const row=db.prepare('SELECT vector FROM chunks WHERE hash=?').get(hash)
-      const vector=row?JSON.parse(row.vector):await encode('passage: '+doc.title+'\n'+body)
-      if(!row) db.prepare('INSERT INTO chunks VALUES (?,?,?,?,?)').run(hash,doc.id,doc.version,body,JSON.stringify(vector))
-      chunks.push({...doc,hash,body,vector})
-    }
+function passages(doc) {
+  return split(doc.body).map(body=>({
+    ...doc,body,
+    hash:createHash('sha256').update(JSON.stringify(['e5-small-q8',doc.id,doc.version,doc.title,body])).digest('hex')
+  }))
+}
+const vectorFor=db.prepare('SELECT vector FROM chunks WHERE hash=?')
+const insert=db.prepare('INSERT OR IGNORE INTO chunks VALUES (?,?,?,?,?)')
+async function embed(doc,progress) {
+  const chunks=passages(doc)
+  for(const [i,c] of chunks.entries()){
+    const row=vectorFor.get(c.hash)
+    c.vector=row?JSON.parse(row.vector):await encode('passage: '+c.title+'\n'+c.body)
+    if(!row)insert.run(c.hash,c.id,c.version,c.body,JSON.stringify(c.vector))
+    // Count only persisted vectors. The final count is published with the done transition.
+    if(progress && i+1<chunks.length)await progress(i+1,chunks.length)
   }
-  db.prepare('DELETE FROM chunks WHERE hash NOT IN (SELECT value FROM json_each(?))').run(JSON.stringify(chunks.map(c=>c.hash)))
+  return chunks
+}
+export async function indexNote(doc,progress) {
+  const chunks=await embed(doc,progress)
+  if(!chunks.length)throw Error('Empty note')
+  const hashes=JSON.stringify(chunks.map(c=>c.hash))
+  // Updating one material must not evict the rest of the project.
+  db.prepare('DELETE FROM chunks WHERE source=? AND hash NOT IN (SELECT value FROM json_each(?))').run(doc.id,hashes)
+  return JSON.stringify({source:doc.id,version:doc.version,total:chunks.length,completed:chunks.length,
+    dimensions:chunks[0].vector.length,engine:'multilingual-e5-small',storage:'SQLite'})
+}
+async function index(docs,focused) {
+  const chunks=[]
+  for(const doc of docs)chunks.push(...await embed(doc))
+  if(!focused)db.prepare('DELETE FROM chunks WHERE hash NOT IN (SELECT value FROM json_each(?))').run(JSON.stringify(chunks.map(c=>c.hash)))
   return chunks
 }
 function terms(text) {
@@ -56,10 +76,10 @@ function capacity(question,context) {
   const raw=count*minutes*gb/60
   return `${count} × ${minutes} мин × ${gb} ГБ/ч ÷ 60 = ${raw} ГБ. С резервом ${margin}% нужно ${Math.ceil(raw*(100+margin)/100)} ГБ.`
 }
-export async function answer(id,question,docs) {
+export async function answer(id,question,docs,focused=false) {
   const previous=db.prepare('SELECT report FROM answers WHERE id=?').get(id)
   if(previous) return previous.report
-  const chunks=await index(docs)
+  const chunks=await index(docs,focused)
   // A strong match for the second half must not displace the first topic.
   const clauses=question.split(/\s+(?:и|а также)\s+(?=(?:кто|что|как|когда|где|зачем|сколько|како|каки|чей|почему))/iu).slice(0,4)
   const bestByClause=[]

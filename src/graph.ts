@@ -121,6 +121,14 @@ export class Graph {
   }
 
   // ---------- Запись ----------
+  /** Для зависимых команд: результат создания доступен следующему шагу до общего commit. */
+  async atomic<T>(ctx: Ctx, projectId: string, run: (once: (op: Operation) => Promise<OpResult>) => Promise<T>) {
+    const result = await write(this.db, ctx, projectId, (tx, me) =>
+      run(op => this.#once(tx, ctx, projectId, me, op)));
+    this.onWrite();
+    return result;
+  }
+
   async mutate(ctx: Ctx, projectId: string, ops: Operation[], traceId: string): Promise<{ results: (OpResult | OpFailure)[] }> {
     await requireMember(this.db, ctx, projectId);
     const results: (OpResult | OpFailure)[] = [];
