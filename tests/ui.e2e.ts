@@ -41,7 +41,7 @@ async function phone(w: World, who: keyof typeof PEOPLE | null, width = 360, hei
   page.setDefaultTimeout(8000);
   if (!pointer) page.click = async selector => { const target = page.locator(selector).first(); await target.waitFor(); await target.evaluate(e => (e as HTMLElement).click()); };
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
-  if (who) { await page.goto('/?login=1'); await page.fill('[name=login]', PEOPLE[who].login); await page.fill('[name=password]', w.passwords[PEOPLE[who].login]); await page.click('button:has-text("Войти")'); await page.waitForSelector('.tile'); }
+  if (who) { await page.goto('/?login=1'); await page.fill('[name=login]', PEOPLE[who].login); await page.fill('[name=password]', w.passwords[PEOPLE[who].login]); await page.click('button:has-text("Войти")'); await page.waitForSelector(width >= 960 ? '.hub .projectList button' : '.tile'); }
   return { page, errors, context };
 }
 const openProject = async (page:Page,name='ОСП МФТИ')=>{ await page.click('.tile:has-text("'+name+'")');await page.waitForSelector('.roster button'); };
@@ -89,8 +89,8 @@ describe('интерфейс', { concurrency: 4 }, () => {
     const w = await world();
     try {
       const { page, errors } = await phone(w, 'anna', 1366, 920);
-      await page.click('.tile:has-text("ОСП МФТИ")');
-      await page.click('[aria-label="Меню проекта"]');await page.waitForTimeout(450);await page.click('.popover button:text-is("Ноды")');
+      await page.click('.hub .projectList button:has-text("ОСП МФТИ")');
+      await page.click('.room .projectList button[aria-current]');await page.waitForTimeout(450);await page.click('.popover button:text-is("Ноды")');
       await page.waitForSelector('.machine');
       await page.click('button:text-is("Новая нода")');
       await page.click('.sheet button:has-text("Веб-разработка")');
@@ -163,7 +163,7 @@ describe('интерфейс', { concurrency: 4 }, () => {
     try {
       const { page, errors } = await phone(w, 'anna', width, width === 360 ? 740 : 932);
       await page.waitForSelector('.dock .new');
-      const [a, b] = await page.$$eval('.mosaic > *', els => els.slice(0, 2).map(e => { const r = e.getBoundingClientRect(); return { y: r.y, ratio: r.width / r.height }; })); assert.equal(a.y, b.y, 'две плитки в ряд'); assert.ok(Math.abs(a.ratio - 525/379) < 0.02, 'пропорции макета');
+      const [a, b] = await page.$$eval('.mosaic > :is(.tile, .addTile)', els => els.slice(0, 2).map(e => { const r = e.getBoundingClientRect(); return { y: r.y, ratio: r.width / r.height }; })); assert.equal(a.y, b.y, 'две плитки в ряд'); assert.ok(Math.abs(a.ratio - 525/379) < 0.02, 'пропорции макета');
       await sound(page, 'проекты');
       await page.click('[aria-label="Настройки"]');await page.waitForSelector('.settings');await sound(page,'настройки');await back(page);
 
