@@ -1034,9 +1034,9 @@ function dock(main, p) {
   return bar;
 }
 function openProject(id, depth, onboard = false) {
-  const p = project(id),
-    body = h('div'),
-    scroll = h('main', { class: 'scroll middle' }, body);
+  const p = project(id);
+  let body = h("div");
+  const scroll = h("main", { class: "scroll middle" }, body);
   const title = heading(''),
     tabs = h('nav', { class: 'segments', 'aria-label': 'Разделы проекта' });
   const menu = round('dots', 'Меню проекта', actions);
@@ -1160,6 +1160,8 @@ function openProject(id, depth, onboard = false) {
     localStorage.setItem('view:' + id, v.id);
     state = [];
     scroll.scrollTop = 0;
+    body = h("div");
+    scroll.replaceChildren(body);
     fly(body, [
       { opacity: 0, transform: 'translateY(10px)' },
       { opacity: 1, transform: 'none' },
