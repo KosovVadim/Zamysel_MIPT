@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { after, before, mock, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { code, realPostgres, setup } from './helpers.ts';
+import { LIMITS } from '../src/contract.ts';
 import { merge } from '../src/merge.ts';
 
 let t: Awaited<ReturnType<typeof setup>>;
@@ -100,8 +101,12 @@ test('A10: смена исполнителя, удаление, пустая с�
   assert.deepEqual(seen, ['updated', 'removed', 'added', 'deleted']);
   await assert.rejects(t.graph.sync(t.boris, t.projectId, cursor), code('VALIDATION'), 'другой фильтр');
   await assert.rejects(t.graph.sync(t.anna, t.projectId, cursor, filters), code('VALIDATION'), 'чужой курсор');
-  const c = JSON.parse(Buffer.from(cursor, 'base64url').toString());
-  await assert.rejects(t.graph.sync(t.boris, t.projectId, Buffer.from(JSON.stringify({ ...c, t: 0 })).toString('base64url'), filters), code('CURSOR_EXPIRED'));
+  // Модель переписывает курсор сама: он короткий, а любая опечатка даёт понятную ошибку, а не пропущенные события.
+  assert.ok(cursor.length <= 36, cursor);
+  for (const typo of [cursor.replace(/^\d/, d => String((+d + 1) % 10)), cursor.slice(0, -1), cursor + '0', cursor.replaceAll('.', '')]) await assert.rejects(t.graph.sync(t.boris, t.projectId, typo, filters), code('VALIDATION'), typo);
+  const later = mock.method(Date, 'now', () => new Date().getTime() + (LIMITS.cursorDays + 1) * 86_400_000);
+  await assert.rejects(t.graph.sync(t.boris, t.projectId, cursor, filters), code('CURSOR_EXPIRED')); later.mock.restore();
+  await assert.rejects(t.graph.sync(t.boris, t.projectId, Buffer.from('{"p":"прежний формат"}').toString('base64url'), filters), code('CURSOR_EXPIRED'));
   await assert.rejects(t.graph.get(t.anna, t.projectId, task.objectId), code('NOT_FOUND'));
 });
 
