@@ -379,7 +379,7 @@ function desktopFrame(el,id) {
     const pos = projectsList.scrollTop;
     projectsList.replaceChildren(...catalog.map((p,j)=>{
       const [i,c] = /^\d[0-4]$/.test(p.icon)?[...p.icon].map(Number):[j%3,[0,3,2][j%3]];
-      return h('button',{title:p.name,'aria-current':p.id===id&&'page',onclick:()=>jump(p.id)},
+      return h('button',{title:p.id===id?'Меню проекта · '+p.name:p.name,'aria-current':p.id===id&&'page',onclick:()=>p.id===id?el.querySelector('.cap button:last-child').click():jump(p.id)},
         h('span',{class:p.unread?'flag':''},emblem(i,c)),h('span',{},p.name));
     }));
     projectsList.scrollTop=pos;
@@ -1095,10 +1095,10 @@ function openProject(id, depth, onboard = false) {
             }),
           ),
         option('node', 'Ноды', () => choose(p.manifest.views.find((v) => v.id === 'nodes'))),
-        option('settings', 'Настройки', settings),
+        !desktop.matches && option('settings', 'Настройки', settings),
       ].filter(Boolean),
     );
-    morph(panel, menu);
+    morph(panel, desktop.matches ? el.querySelector('.rail [aria-current]') : menu);
   }
   p.showPeople = () => {
     if (view !== people) return;
