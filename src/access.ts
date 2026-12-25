@@ -158,10 +158,12 @@ export class Access {
       where m.project_id = $1 and m.removed_at is null order by m.role desc, m.created_at, m.id`, [projectId]);
     return { items: rows.map(r => ({ memberId: r.memberId, displayName: r.displayName, avatarUrl: null, role: r.role })), nextCursor: null };
   }
-  updateProject(ctx: Ctx, projectId: string, data: {name:string; description:string; icon:string}) {
+  /** Не переданные поля остаются прежними. */
+  updateProject(ctx: Ctx, projectId: string, data: {name?:string; description?:string; icon?:string}) {
     return write(this.db, ctx, projectId, async (tx, me) => {
       requireOwner(me);
-      await tx.query('update projects set name=$2, description=$3, icon=$4, updated_at=now() where id=$1', [projectId,data.name,data.description,data.icon]);
+      await tx.query('update projects set name=coalesce($2,name), description=coalesce($3,description), icon=coalesce($4,icon), updated_at=now() where id=$1',
+        [projectId, data.name ?? null, data.description ?? null, data.icon ?? null]);
       return {ok:true as const};
     });
   }

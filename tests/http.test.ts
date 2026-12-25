@@ -47,7 +47,7 @@ async function oauth(who: ReturnType<typeof browser>, name = 'Клиент') {
   const go = await fetch(`${origin}/oauth/authorize?${q}`, { redirect: 'manual' }), id = new URL(go.headers.get('location')!).searchParams.get('oauth_request')!;
   assert.equal((await (await who.raw('GET', `/oauth/consent?id=${id}`)).json()).client, name);
   const back = new URL((await (await who.raw('POST', '/oauth/consent', { id, approve: true })).json()).redirect);
-  assert.equal(back.searchParams.get('state'), 's');
+  assert.deepEqual([back.searchParams.get('state'), back.searchParams.get('iss')], ['s', origin]);
   const token = (body: Record<string, string>) => fetch(`${origin}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: client.client_id, ...body }) });
   const grant = { grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri, code_verifier: verifier };
   return { token, grant, tokens: async () => (await token(grant)).json() };
@@ -148,11 +148,121 @@ test('A07 и A14: приглашение, задача от агента, ста
   await Promise.all([a, b, second].map(x => x.client.close()));
 });
 
+/** Человек со своим аккаунтом и подключённым агентом. */
+async function person(login: string, name: string) {
+  const web = browser(); await web.call('POST', '/auth/signup', { login, name, password: `пароль-для-${login}` });
+  return { web, ...await agent((await (await oauth(web, `Агент ${name}`)).tokens()).access_token) };
+}
+test('MCP: агент вступает по ссылке, настраивает проект, сохраняет файл и читает историю', async () => {
+  const owner = await person('mcp.owner', 'Ольга'), guest = await person('mcp.guest', 'Глеб'), third = await person('mcp.third', 'Тая');
+  const { id: projectId } = await owner.call('projects', { op: 'create', name: 'Акселератор', description: 'Осенний набор', icon: '23', preset: 'osp', requestId: 'p' });
+  const invite = await owner.call('members', { op: 'invite', projectId, requestId: 'i' });
+
+  // Вступление: просмотр не расходует ссылку и не даёт доступа, вторая попытка по одноразовой ссылке отклоняется.
+  assert.deepEqual(await guest.call('members', { op: 'preview', link: invite.url }), { projectName: 'Акселератор', invitedBy: 'Ольга', expiresAt: invite.expiresAt });
+  await assert.rejects(guest.call('projects', { op: 'manifest', projectId }), { code: 'NOT_FOUND' });
+  assert.equal((await guest.call('members', { op: 'join', link: `Вот ссылка: ${invite.url}` })).projectId, projectId);
+  await assert.rejects(third.call('members', { op: 'join', link: invite.url }), { code: 'INVITE_GONE' });
+  const shared = await owner.call('members', { op: 'invite', projectId, requestId: 's', shared: true });
+  await third.call('members', { op: 'join', link: shared.url });
+  await owner.call('members', { op: 'revokeShared', projectId });
+  await assert.rejects(guest.call('members', { op: 'preview', link: shared.url }), { code: 'INVITE_GONE' });
+  await assert.rejects(guest.call('members', { op: 'list' }), { code: 'VALIDATION' });
+
+  // Настройка проекта: меняются только переданные поля, участнику она закрыта.
+  await owner.call('projects', { op: 'update', projectId, name: 'Акселератор 2027' });
+  const [listed] = (await guest.call('projects', { op: 'list' })).items;
+  assert.deepEqual([listed.name, listed.description, listed.icon], ['Акселератор 2027', 'Осенний набор', '23']);
+  await assert.rejects(owner.call('projects', { op: 'update', projectId }), { code: 'VALIDATION' });
+  await owner.call('projects', { op: 'setTrustedSources', projectId, sources: ['Каталог'] });
+  const { type: _, version, ...definition } = await owner.call('query', { mode: 'schema', projectId, type: 'startup' });
+  definition.fields.city = { type: 'text', label: 'Город' };
+  assert.equal((await owner.call('projects', { op: 'extendSchema', projectId, type: 'startup', definition })).version, version + 1);
+  for (const args of [{ op: 'update', name: 'Чужое' }, { op: 'setTrustedSources', sources: [] }, { op: 'extendSchema', type: 'startup', definition }]) await assert.rejects(guest.call('projects', { projectId, ...args }), { code: 'FORBIDDEN' });
+  const { results: [team] } = await guest.call('mutate', { projectId, operations: [{ requestId: 't', op: 'create', object: { type: 'startup', title: 'Сенсор', fields: { city: 'Долгопрудный' } } }] });
+  assert.ok(team.ok, 'новое поле доступно сразу');
+
+  // Файл одним вызовом: повтор не создаёт копию, другой текст с тем же ключом отклоняется.
+  const upload = { op: 'upload', projectId, name: 'Встреча.md', text: '# Итог\nПилот в марте', requestId: 'f' };
+  const { fileId } = await guest.call('files', upload);
+  assert.equal((await guest.call('files', upload)).fileId, fileId);
+  await assert.rejects(guest.call('files', { ...upload, text: 'другое' }), { code: 'IDEMPOTENCY_MISMATCH' });
+  await assert.rejects(guest.call('files', { ...upload, mime: 'application/pdf', requestId: 'g' }), { code: 'UNSUPPORTED_TYPE' });
+  await app.files.idle();
+  assert.equal((await owner.call('files', { op: 'read', projectId, id: fileId })).text, '# Итог\nПилот в марте');
+  await assert.rejects(owner.call('files', { op: 'retry', projectId, id: fileId }), { code: 'NOT_FOUND' });
+
+  // История и отметка о прочтении.
+  const history = await owner.call('query', { mode: 'history', projectId, id: team.objectId });
+  assert.deepEqual(history.items.map((i: any) => [i.actor.displayName, i.channel, i.kind]), [['Глеб', 'mcp', 'created']]);
+  assert.ok((await owner.call('query', { mode: 'history', projectId, limit: 3 })).nextCursor);
+  const [before] = (await owner.call('projects', { op: 'list' })).items; assert.ok(before.unread > 0);
+  await owner.call('projects', { op: 'seen', projectId, seq: before.seq });
+  assert.equal((await owner.call('projects', { op: 'list' })).items[0].unread, 0);
+  await Promise.all([owner, guest, third].map(x => x.client.close()));
+});
+
+test('два агента: одновременные правки, конфликт с решением и выборочная дельта по страницам', async () => {
+  const a = await person('pair.a', 'Аня'), b = await person('pair.b', 'Боря');
+  const { id: projectId } = await a.call('projects', { op: 'create', name: 'Пара', preset: 'osp', requestId: 'p' });
+  await b.call('members', { op: 'join', link: (await a.call('members', { op: 'invite', projectId, requestId: 'i' })).url });
+  const me = (await b.call('projects', { op: 'manifest', projectId })).selfMemberId, aId = (await a.call('projects', { op: 'manifest', projectId })).selfMemberId;
+  const one = async (who: typeof a, op: Record<string, unknown>) => (await who.call('mutate', { projectId, operations: [{ requestId: randomUUID(), ...op }] })).results[0];
+  const drain = async (who: typeof a, cursor: string, filters?: object, limit = 2) => {
+    const changes: any[] = []; for (;;) { const d = await who.call('sync', { projectId, cursor, filters, limit }); changes.push(...d.changes); cursor = d.nextCursor; if (!d.hasMore) return { changes, cursor }; }
+  };
+  const mine = { types: ['task'], assigneeId: me };
+  const everything = (await b.call('query', { mode: 'list', projectId })).syncCursor;
+  let cursor = (await b.call('query', { mode: 'list', projectId, filters: mine })).syncCursor;
+
+  const task = await one(a, { op: 'create', object: { type: 'task', title: 'Встреча', fields: { assigneeId: me, dueDate: '2027-01-15' } } });
+  const other = await one(a, { op: 'create', object: { type: 'task', title: 'Чужая', fields: { assigneeId: aId } } });
+  await one(a, { op: 'create', object: { type: 'note', title: 'Заметка' } });
+  let d = await drain(b, cursor, mine); cursor = d.cursor;
+  assert.deepEqual(d.changes.map(c => [c.kind, c.objectId]), [['created', task.objectId]], 'чужая задача и заметка в дельту не попали');
+
+  // Разные поля от одной версии объединяются, одно поле даёт ровно один конфликт, и ничьё значение не теряется.
+  const patch = (fields: object, baseVersion: number) => ({ op: 'patch', objectId: task.objectId, baseVersion, patch: { fields } });
+  const merged = await Promise.all([one(a, patch({ dueDate: '2027-01-20' }, 1)), one(b, patch({ status: 'doing' }, 1))]);
+  assert.deepEqual(merged.map(r => r.ok), [true, true]);
+  const raced = await Promise.all([one(a, patch({ dueDate: '2027-02-01' }, 3)), one(b, patch({ dueDate: '2027-02-10' }, 3))]);
+  const [lost] = raced.filter(r => !r.ok); assert.equal(raced.filter(r => r.ok).length, 1); assert.equal(lost.error.code, 'VERSION_CONFLICT');
+  const [c] = lost.error.details.conflicts; assert.equal(c.base, '2027-01-20'); assert.deepEqual([c.current, c.proposed].sort(), ['2027-02-01', '2027-02-10']);
+  assert.ok((await one(b, patch({ dueDate: '2027-02-10' }, lost.error.details.currentVersion))).ok || c.current === '2027-02-10');
+  assert.deepEqual((({ status, dueDate }) => [status, dueDate])((await a.call('query', { mode: 'get', projectId, id: task.objectId })).fields), ['doing', '2027-02-10']);
+
+  d = await drain(b, cursor, mine); cursor = d.cursor;
+  assert.ok(d.changes.every(x => x.kind === 'updated' && x.objectId === task.objectId && !x.object), 'пришли только изменённые поля');
+  assert.equal(new Set(d.changes.map(x => x.eventId)).size, d.changes.length);
+
+  // Переназначение убирает из выборки и добавляет в неё, удаление приходит отдельно.
+  const now = (await a.call('query', { mode: 'get', projectId, id: task.objectId })).version;
+  await one(a, patch({ assigneeId: aId }, now)); await one(a, { op: 'patch', objectId: other.objectId, baseVersion: 1, patch: { fields: { assigneeId: me } } }); await one(a, { op: 'delete', objectId: other.objectId, baseVersion: 2 });
+  d = await drain(b, cursor, mine, 1); assert.deepEqual(d.changes.map(x => x.kind), ['removed', 'added', 'deleted']); assert.equal(d.changes[1].object.title, 'Чужая');
+  assert.deepEqual((await drain(b, d.cursor, mine)).changes, []);
+  await assert.rejects(b.call('sync', { projectId, cursor: d.cursor }), { code: 'VALIDATION' });
+  await assert.rejects(a.call('sync', { projectId, cursor: d.cursor, filters: mine }), { code: 'VALIDATION' });
+
+  // Двадцать правок от двух агентов сразу: читатель получает каждую ровно один раз и по порядку версий.
+  const note = await one(a, { op: 'create', object: { type: 'note', title: 'Счёт' } });
+  const from = (await b.call('query', { mode: 'list', projectId, filters: { ids: [note.objectId] } })).syncCursor;
+  const writes = await Promise.all(Array.from({ length: 20 }, (_, i) => one(i % 2 ? a : b, { op: 'link', objectId: note.objectId, baseVersion: 1, relation: 'mentions', toId: task.objectId })));
+  assert.ok(writes.every(r => r.ok)); assert.equal((await drain(b, from, { ids: [note.objectId] })).changes.length, 1, 'одинаковая связь сохраняется один раз');
+  const made = await Promise.all(Array.from({ length: 20 }, (_, i) => one(i % 2 ? a : b, { op: 'create', object: { type: 'note', title: `Запись ${i}` } })));
+  const seen = (await drain(b, everything, undefined, 7)).changes.filter(x => made.some(r => r.objectId === x.objectId));
+  assert.deepEqual(seen.map(x => x.objectId).sort(), made.map(r => r.objectId).sort());
+  await Promise.all([a, b].map(x => x.client.close()));
+});
+
 test('OAuth: повтор кода и refresh отзывает подключение, отключение действует сразу', async () => {
   const w = browser(); await app.access.createUser({ login: 'olga', name: 'Ольга', password: 'длинный-пароль-3' }); await w.call('POST', '/auth/login', { login: 'olga', password: 'длинный-пароль-3' });
   const mcp = (t: string) => fetch(`${origin}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
   const no = await mcp('zam_x'); assert.equal(no.status, 401); assert.match(no.headers.get('www-authenticate')!, /oauth-protected-resource\/mcp/);
   const o = await oauth(w), first = await o.tokens();
+  // Приложение на компьютере при каждом входе слушает новый порт, а чужой адрес по-прежнему отклоняется.
+  const reg = await (await fetch(`${origin}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['http://localhost:4100/callback', 'https://chatgpt.com/connector/oauth/abc'] }) })).json();
+  const ask = async (redirect_uri: string) => (await fetch(`${origin}/oauth/authorize?${new URLSearchParams({ client_id: reg.client_id, redirect_uri, response_type: 'code', code_challenge: pkce().challenge, code_challenge_method: 'S256' })}`, { redirect: 'manual' })).status;
+  assert.deepEqual(await Promise.all(['http://localhost:5200/callback', 'https://chatgpt.com/connector/oauth/abc', 'http://localhost:5200/other', 'https://chatgpt.com:8443/connector/oauth/abc', 'http://evil.example:4100/callback'].map(ask)), [303, 303, 400, 400, 400]);
   assert.equal((await mcp(first.access_token)).status, 200);
   const abort = new AbortController(), version = '2026-07-28', stream = await fetch(`${origin}/mcp`, { method: 'POST', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]), headers: { Authorization: `Bearer ${first.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'Mcp-Protocol-Version': version, 'Mcp-Method': 'subscriptions/listen' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true }, _meta: { 'io.modelcontextprotocol/protocolVersion': version, 'io.modelcontextprotocol/clientInfo': { name: 'x', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }) });

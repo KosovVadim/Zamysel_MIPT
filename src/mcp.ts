@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Ctx } from './access.ts';
-import { Fault, filters, LIMITS, operations, queryRequest, queueParams } from './contract.ts';
+import { appearance, Fault, filters, LIMITS, operations, queryRequest, queueParams, typeDef } from './contract.ts';
 import { nodeList, queue, nodeContext } from './nodes.ts';
 import type { App } from './app.ts';
 
@@ -11,10 +11,11 @@ export const INSTRUCTIONS = `«Физтех.Замысел» — общая па
 
 Порядок работы:
 1. Первый вход или смена проекта: projects op=list, затем op=manifest. Manifest даёт типы, представления, навыки, твой memberId и курсор. Весь проект заранее не выгружай.
-2. Вопрос: query. mode=search ищет по смыслу, mode=list даёт структурный список (например «что мне передали» — types=["task"], assigneeId=<selfMemberId>), mode=get открывает карточку по ID. Отвечай по найденным данным и давай ссылку на объект или источник с датой проверки. Если совпадение слабое или данных нет, так и скажи.
-3. Возврат к работе: sync с последним курсором до hasMore=false. Там же видно, кто и через какой канал менял объект (actorId, channel); полная история есть в приложении. CURSOR_EXPIRED — повтори manifest и выборку.
-4. Результат, статус или факт в пределах поручения сохраняй сам через mutate, без подтверждения каждого поля. Перед правкой прочитай объект и передай его version как baseVersion. Для каждого изменения бери новый requestId.
-5. VERSION_CONFLICT: сравни base, current и proposed. Если выбор неочевиден, спроси пользователя. Повторяй один раз с новой baseVersion и новым requestId.
+2. Вопрос: query. mode=search ищет по смыслу, mode=list даёт структурный список (например «что мне передали» — filters={types:["task"], assigneeId:<selfMemberId>}; тот же filters передавай в sync), mode=get открывает карточку по ID. Отвечай по найденным данным и давай ссылку на объект или источник с датой проверки. Если совпадение слабое или данных нет, так и скажи.
+3. Возврат к работе и вопрос «что изменилось»: sync с последним курсором до hasMore=false. Курсор — syncCursor из прошлого списка (с теми же filters), nextCursor из прошлого sync или курсор manifest без filters. Там же видно, кто и через какой канал менял объект (actorId, channel). Кто, когда и что поменял раньше — query mode=history. CURSOR_EXPIRED — повтори manifest и выборку.
+4. Результат, статус или факт в пределах поручения сохраняй сам через mutate, без подтверждения каждого поля. В baseVersion передавай версию, которую последней показывал пользователю; если объект ещё не читал — прочитай. Не перечитывай его только ради свежей версии: чужая правка затрётся молча, а со старой версией сервер объединит разные поля и покажет конфликт в одном. Для каждого изменения бери новый requestId.
+5. VERSION_CONFLICT или поле, которое ты собрался менять, уже не такое, каким его видел пользователь: пользователь не знал о правке коллеги, когда просил. Назови, кто и на что поменял значение (query mode=history), и спроси, какое оставить, до записи. Сам решай, только если значения совпадают по смыслу. Повторяй один раз с новой baseVersion и новым requestId.
+6. Пользователь прислал ссылку-приглашение: members op=preview, назови проект и пригласившего, после согласия пользователя — members op=join, затем manifest.
 
 Ноды: если поручили работу от лица ноды, прочитай query mode=queue с nodeId, затем mode=context с id ноды и taskId. Для полной версии материалов используй mode=get, для файлов files. Взять задачу — mutate op=work со status=doing, закончить — work со status=done или blocked и result. При конфликте версии или смене ноды остановись и перепроверь очередь. Общие записи shared_context, память и материалы нод видят все участники проекта.
 
@@ -45,19 +46,28 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
 
   server.registerTool('projects', {
     title: 'Проекты', annotations: edit,
-    description: 'Проекты пользователя. op=list — доступные проекты; op=manifest — краткая карта выбранного: типы, представления, навыки, твой memberId, права, курсор; op=create — новый проект (name, requestId, preset="osp" для предметного набора ОСП). При ошибке NOT_FOUND повтори op=list.',
-    inputSchema: z.strictObject({ op: z.enum(['list', 'manifest', 'create']), projectId: projectId.optional(), name: z.string().trim().min(1).max(120).optional(),
-      preset: z.enum(['osp']).optional(), requestId: z.string().min(1).max(100).optional(), cursor: z.string().max(1000).optional() }),
+    description: 'Проекты пользователя. op=list — доступные проекты; op=manifest — краткая карта выбранного: типы, представления, навыки, твой memberId, права, курсор; op=create — новый проект (name, requestId, description, icon, preset="osp" для предметного набора ОСП); op=seen — отметить новости проекта прочитанными до seq из op=list, если об этом попросил пользователь. Только владелец и только по прямому поручению: op=update — название, описание или значок (icon: две цифры, рисунок 0–9 и цвет 0–4); op=extendSchema — новый тип или новые поля, варианты и связи существующего (type, definition целиком: возьми её из query mode=schema и дополни); op=setTrustedSources — полный список доверенных источников (sources). При ошибке NOT_FOUND повтори op=list.',
+    inputSchema: z.strictObject({ op: z.enum(['list', 'manifest', 'create', 'update', 'seen', 'extendSchema', 'setTrustedSources']), projectId: projectId.optional(), name: appearance.name.optional(),
+      description: appearance.description.optional(), icon: appearance.icon.optional(), preset: z.enum(['osp']).optional(), requestId: z.string().min(1).max(100).optional(), cursor: z.string().max(1000).optional(),
+      seq: z.number().int().min(0).max(2 ** 31 - 1).optional(), type: z.string().max(60).optional(), definition: typeDef.optional(), sources: z.array(z.string().trim().min(1).max(120)).max(50).optional() }),
   }, a => run('projects', randomUUID(), async () => {
     if (a.op === 'manifest') { const data = await graph.manifest(ctx, need(a.projectId, 'projectId', a.op)); return { data, text: `Проект «${data.name}». Дальше используй query.` }; }
-    if (a.op === 'create') { const data = await app.createProject(ctx, { name: need(a.name, 'name', a.op), preset: a.preset, requestId: need(a.requestId, 'requestId', a.op) }); return { data, text: `Проект «${data.name}» создан.` }; }
+    if (a.op === 'create') { const data = await app.createProject(ctx, { name: need(a.name, 'name', a.op), description: a.description, icon: a.icon, preset: a.preset, requestId: need(a.requestId, 'requestId', a.op) }); return { data, text: `Проект «${data.name}» создан.` }; }
+    if (a.op !== 'list') {
+      const id = need(a.projectId, 'projectId', a.op);
+      if (a.op === 'seen') return { data: await access.seen(ctx, id, need(a.seq, 'seq', a.op)), text: 'Новости отмечены прочитанными.' };
+      if (a.op === 'setTrustedSources') return { data: await access.setTrustedSources(ctx, id, need(a.sources, 'sources', a.op)), text: 'Список доверенных источников сохранён.' };
+      if (a.op === 'extendSchema') { const data = await graph.extendSchema(ctx, id, need(a.type, 'type', a.op), need(a.definition, 'definition', a.op)); return { data, text: `Тип «${data.label}», версия ${data.version}.` }; }
+      if (a.name === undefined && a.description === undefined && a.icon === undefined) need(undefined, 'name, description или icon', a.op);
+      return { data: await access.updateProject(ctx, id, a), text: 'Проект изменён.' };
+    }
     const data = await access.listProjects(ctx.userId, a.cursor);
     return { data, text: `Проектов: ${data.items.length}.${data.items.length > 1 ? ' Если неясно, о каком речь, уточни у пользователя до записи.' : ''}` };
   }));
   server.registerTool('query', {
     title: 'Найти и прочитать', annotations: read,
-    description: `Чтение. mode=search — поиск по смыслу (text; без projectId ищет во всех проектах пользователя), по умолчанию ${LIMITS.search} результатов. mode=list — структурный список (projectId, view или filters, sort). mode=get — карточка целиком со связями и источниками (projectId, id). mode=nodes — ноды и нагрузка. mode=queue — задачи, nodeId (none — без ноды), status. mode=context — профиль и материалы (id ноды, при необходимости taskId), поля материалов сокращены до 240 символов. mode=schema — поля и связи типа (projectId, type). degraded=true — поиск по смыслу недоступен, найдены только совпадения по словам. weak=true — близкого ответа, скорее всего, нет. checkedAt у источника — дата последней УСПЕШНОЙ проверки; status=unverified значит, что более поздняя проверка не удалась и показана та последняя версия.`,
-    inputSchema: z.strictObject({ ...queryRequest.shape, nodeId: queueParams.shape.nodeId, status: queueParams.shape.status, taskId: projectId.optional(), mode: z.enum(['search', 'list', 'get', 'schema', 'nodes', 'queue', 'context']), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
+    description: `Чтение. mode=search — поиск по смыслу (text; без projectId ищет во всех проектах пользователя), по умолчанию ${LIMITS.search} результатов. mode=list — структурный список (projectId, view или filters, sort). mode=get — карточка целиком со связями и источниками (projectId, id). mode=nodes — ноды и нагрузка. mode=queue — очередь ноды: nodeId (none — без ноды), status; задачи человека бери через mode=list, у него есть syncCursor. mode=context — профиль и материалы (id ноды, при необходимости taskId), поля материалов сокращены до 240 символов. mode=history — кто, когда, через какой канал и что поменял, от новых к старым (projectId, при необходимости id объекта). mode=schema — поля и связи типа (projectId, type). degraded=true — поиск по смыслу недоступен, найдены только совпадения по словам. weak=true — близкого ответа, скорее всего, нет. checkedAt у источника — дата последней УСПЕШНОЙ проверки; status=unverified значит, что более поздняя проверка не удалась и показана та последняя версия.`,
+    inputSchema: z.strictObject({ ...queryRequest.shape, nodeId: queueParams.shape.nodeId, status: queueParams.shape.status, taskId: projectId.optional(), mode: z.enum(['search', 'list', 'get', 'schema', 'nodes', 'queue', 'context', 'history']), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
   }, a => run('query', randomUUID(), async () => {
     const { id, type, mode, ...q } = a;
     if (mode === 'nodes' || mode === 'queue' || mode === 'context') {
@@ -67,6 +77,7 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
         : await nodeContext(graph.db, ctx, projectId, need(id, 'id', mode), q);
       return { data, text: `Записей: ${data.items.length}${data.nextCursor ? ', есть ещё' : ''}.` };
     }
+    if (mode === 'history') { const data = await graph.activity(ctx, need(a.projectId, 'projectId', mode), a.cursor, id, a.limit); return { data, text: `Событий: ${data.items.length}${data.nextCursor ? ', есть ещё' : ''}.` }; }
     if (mode === 'get') { const data = await graph.get(ctx, need(a.projectId, 'projectId', mode), need(id, 'id', mode)); return { data, text: `«${data.title}», версия ${data.version}.${data.sources.filter(s => s.status === 'unverified').map(s => ` Источник «${s.source}» сейчас недоступен; последняя успешная проверка: ${s.checkedAt.slice(0, 10)}.`).join('')}` }; }
     if (mode === 'schema') { const data = await graph.schema(ctx, need(a.projectId, 'projectId', mode), need(type, 'type', mode)); return { data, text: `Тип «${data.label}».` }; }
     const data = mode === 'search' ? await search.search(ctx, { ...q, mode }) : await graph.list(ctx, { ...q, mode });
@@ -74,7 +85,7 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
   }));
   server.registerTool('mutate', {
     title: 'Изменить', annotations: { ...edit, destructiveHint: true },
-    description: `Пакет из 1–${LIMITS.batch} независимых изменений, каждое в своей транзакции. create — новый объект со связями (внешняя запись — с sources[].externalId, повтор её обновит); patch — только изменённые поля, null очищает; поле типа member принимает memberId из members list, поле типа date — ГГГГ-ММ-ДД; link/unlink — связь (context для материалов ноды); dispatch — назначить задачу ноде (nodeId, auto или null); work — взять или завершить назначенную задачу (nodeId, status, result); delete — только по прямому поручению; source_check — итог проверки источника. baseVersion — версия, которую ты читал. Результат есть по каждой операции. VERSION_CONFLICT: реши спор и повтори с новой baseVersion и новым requestId. Если ответ потерялся, повтори с тем же requestId.`,
+    description: `Пакет из 1–${LIMITS.batch} независимых изменений, каждое в своей транзакции. create — новый объект со связями (внешняя запись — с sources[].externalId, повтор её обновит); patch — только изменённые поля, null очищает; поле типа member принимает memberId из members list, поле типа date — ГГГГ-ММ-ДД; link/unlink — связь (context для материалов ноды); dispatch — назначить задачу ноде (nodeId, auto или null); work — взять или завершить назначенную задачу (nodeId, status, result); delete — только по прямому поручению; source_check — итог проверки источника. baseVersion — версия, которую последней видел пользователь: по ней сервер находит чужие правки. Результат есть по каждой операции. VERSION_CONFLICT: реши спор и повтори с новой baseVersion и новым requestId. Если ответ потерялся, повтори с тем же requestId.`,
     inputSchema: z.strictObject({ projectId, operations }),
   }, a => { const traceId = randomUUID(); return run('mutate', traceId, async () => {
     const data = await graph.mutate(ctx, a.projectId, a.operations, traceId), failed = data.results.filter(r => !r.ok);
@@ -90,23 +101,32 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
   }));
   server.registerTool('members', {
     title: 'Команда', annotations: { ...edit, destructiveHint: true },
-    description: 'op=list — участники и их memberId для назначения задач. Только владелец и только по прямому поручению: op=invite (requestId) — одноразовая ссылка на 48 часов; op=revokeInvite (inviteId); op=remove (memberId) — отозвать доступ.',
-    inputSchema: z.strictObject({ op: z.enum(['list', 'invite', 'revokeInvite', 'remove']), projectId, requestId: z.string().min(1).max(100).optional(), inviteId: z.string().max(64).optional(), memberId: z.string().max(64).optional() }),
+    description: 'op=list — участники и их memberId для назначения задач. Чужое приглашение (link — ссылка целиком, projectId не нужен): op=preview — какой проект и кто зовёт, ссылка не расходуется; op=join — вступить от имени пользователя, только после его явного согласия. Только владелец и только по прямому поручению: op=invite (requestId) — ссылка на 48 часов, одноразовая, а с shared=true для нескольких человек; op=revokeInvite (inviteId); op=revokeShared — отозвать все общие ссылки; op=remove (memberId) — отозвать доступ.',
+    inputSchema: z.strictObject({ op: z.enum(['list', 'preview', 'join', 'invite', 'revokeInvite', 'revokeShared', 'remove']), projectId: projectId.optional(), link: z.string().trim().min(1).max(500).optional(), shared: z.boolean().optional(), requestId: z.string().min(1).max(100).optional(), inviteId: z.string().max(64).optional(), memberId: z.string().max(64).optional() }),
   }, a => run('members', randomUUID(), async () => {
-    if (a.op === 'invite') return { data: await access.invite(ctx, a.projectId, need(a.requestId, 'requestId', a.op)), text: 'Ссылка создана. Передай её только тому, кого приглашает пользователь.' };
-    if (a.op === 'revokeInvite') return { data: await access.revokeInvite(ctx, a.projectId, need(a.inviteId, 'inviteId', a.op)), text: 'Ссылка отозвана.' };
-    if (a.op === 'remove') return { data: await access.removeMember(ctx, a.projectId, need(a.memberId, 'memberId', a.op)), text: 'Доступ отозван.' };
-    const data = await access.members(ctx, a.projectId);
+    if (a.op === 'preview' || a.op === 'join') {
+      const link = need(a.link, 'link', a.op), token = /[#&?]invite=([\w-]+)/.exec(link)?.[1] ?? link;
+      if (a.op === 'preview') { const data = await access.previewInvite(token); return { data, text: `${data.invitedBy} приглашает в проект «${data.projectName}». Спроси пользователя, вступать ли.` }; }
+      return { data: await access.acceptInvite(ctx, token), text: 'Пользователь вступил в проект. Дальше projects op=manifest.' };
+    }
+    const id = need(a.projectId, 'projectId', a.op);
+    if (a.op === 'invite') return { data: await access.invite(ctx, id, need(a.requestId, 'requestId', a.op), a.shared), text: a.shared ? 'Общая ссылка создана: по ней вступит каждый, кто её получит.' : 'Ссылка создана. Передай её только тому, кого приглашает пользователь.' };
+    if (a.op === 'revokeInvite') return { data: await access.revokeInvite(ctx, id, need(a.inviteId, 'inviteId', a.op)), text: 'Ссылка отозвана.' };
+    if (a.op === 'revokeShared') return { data: await access.revokeShared(ctx, id), text: 'Общие ссылки отозваны.' };
+    if (a.op === 'remove') return { data: await access.removeMember(ctx, id, need(a.memberId, 'memberId', a.op)), text: 'Доступ отозван.' };
+    const data = await access.members(ctx, id);
     return { data, text: `Участников: ${data.items.length}.` };
   }));
   server.registerTool('files', {
     title: 'Файлы', annotations: edit,
-    description: 'op=read — текст страницы файла (id, page), download=true добавит временную ссылку. Загрузка текста, Markdown или PDF: op=prepare (name, mime, size, requestId) → PUT байтов на url → op=complete (uploadId, requestId). status=failed с причиной NO_TEXT: файл сохранён, но искать по его содержимому нельзя.',
-    inputSchema: z.strictObject({ op: z.enum(['prepare', 'complete', 'read']), projectId, id: z.string().max(64).optional(), page: z.number().int().min(1).optional(), download: z.boolean().optional(),
+    description: 'op=read — текст страницы файла (id, page), download=true добавит временную ссылку. op=upload — сохранить текст или Markdown одним вызовом (name, text, requestId; mime по умолчанию text/markdown). PDF и большие файлы: op=prepare (name, mime, size, requestId) → PUT байтов на url → op=complete (uploadId, requestId). status=failed с причиной NO_TEXT: файл сохранён, но искать по его содержимому нельзя. PROCESSING_ERROR — повтори обработку через op=retry (id).',
+    inputSchema: z.strictObject({ op: z.enum(['prepare', 'complete', 'read', 'upload', 'retry']), text: z.string().min(1).max(200_000).optional(), projectId, id: z.string().max(64).optional(), page: z.number().int().min(1).optional(), download: z.boolean().optional(),
       name: z.string().trim().min(1).max(200).optional(), mime: z.string().max(100).optional(), size: z.number().int().min(1).max(LIMITS.fileBytes).optional(), uploadId: z.string().max(64).optional(), requestId: z.string().min(1).max(100).optional() }),
   }, a => run('files', randomUUID(), async () => {
     if (a.op === 'prepare') return { data: await files.prepare(ctx, a.projectId, { name: need(a.name, 'name', a.op), mime: need(a.mime, 'mime', a.op), size: need(a.size, 'size', a.op), requestId: need(a.requestId, 'requestId', a.op) }), text: 'Передай байты методом PUT, затем вызови op=complete.' };
     if (a.op === 'complete') return { data: await files.complete(ctx, a.projectId, { uploadId: need(a.uploadId, 'uploadId', a.op), requestId: need(a.requestId, 'requestId', a.op) }), text: 'Файл сохранён, текст обрабатывается.' };
+    if (a.op === 'upload') return { data: await files.upload(ctx, a.projectId, { name: need(a.name, 'name', a.op), mime: a.mime ?? 'text/markdown', text: need(a.text, 'text', a.op), requestId: need(a.requestId, 'requestId', a.op) }), text: 'Файл сохранён, текст обрабатывается.' };
+    if (a.op === 'retry') return { data: await files.retry(ctx, a.projectId, need(a.id, 'id', a.op)), text: 'Обработка запущена заново.' };
     const data = await files.read(ctx, a.projectId, need(a.id, 'id', a.op), a.page, a.download);
     return { data, text: data.explanation ?? `«${data.title}»${data.page ? `, страница ${data.page} из ${data.pageCount}` : ', текст ещё обрабатывается'}.` };
   }));

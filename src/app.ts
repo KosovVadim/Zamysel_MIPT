@@ -21,7 +21,7 @@ type Call = { ctx: Ctx; ip: string; p: Record<string, string>; q: any; b: any; t
 const MIME: Record<string, string> = { '.webmanifest':'application/manifest+json', '.png':'image/png', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; manifest-src 'self'; worker-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 
-export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; log?: (e: Record<string, unknown>) => void; socialSignIn?: SocialSignInConfig; providerFetch?: typeof globalThis.fetch }) {
+export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; searchOff?: string; log?: (e: Record<string, unknown>) => void; socialSignIn?: SocialSignInConfig; providerFetch?: typeof globalThis.fetch }) {
   const origin = new URL(o.publicUrl).origin, secure = origin.startsWith('https:'), log = o.log ?? (() => {});
   const cookieName = secure ? '__Host-zamysel_session' : 'zamysel_session';
   const socialCookie = secure ? '__Host-zamysel_social' : 'zamysel_social';
@@ -33,7 +33,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
   const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
   graph.onWrite = () => files.kick();
   files.log = log;
-  const createProject = async (ctx: Ctx, input: { name: string; preset?: string; requestId: string; demo?: boolean }) => {
+  const createProject = async (ctx: Ctx, input: Parameters<Access['createProject']>[1]) => {
     const p = await access.createProject(ctx, input);
     await graph.installSkills(ctx, p.id); files.kick();
     return p;
@@ -185,7 +185,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     const check = async (f: () => Promise<unknown>) => { try { await f(); return true; } catch { return false; } };
     const database = await check(() => o.db.query('select 1 from schema_migrations limit 1')), storage = await check(async () => { const { mkdir, access: can } = await import('node:fs/promises'); await mkdir(o.filesDir, { recursive: true, mode: 0o700 }); await can(o.filesDir, 6); });
     const queue = database ? (await o.db.query(`select count(*) filter (where status <> 'failed')::int as pending, count(*) filter (where status = 'failed')::int as failed from outbox`))[0] : null;
-    return Response.json({ database, storage, search: o.embedder ? 'hybrid' : 'words', queue }, { status: database && storage ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ database, storage, search: o.embedder ? 'hybrid' : 'words', ...(o.searchOff ? { searchOff: o.searchOff } : {}), queue }, { status: database && storage ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });
   }
   const publicDir = join(import.meta.dirname, '..', 'public'), assets = new Set(await readdir(publicDir).catch(() => [] as string[]));
 

@@ -55,14 +55,14 @@ const baseViews: ViewDef[] = [
   { id: 'nodes', title: 'Ноды', layout: 'catalog', types: ['node'], sort: 'title' },
   { id: 'kanban', title: 'Канбан', layout: 'kanban', types: ['task'], sort: 'due', groupBy: 'status' },
 ];
-const checkProgram = `1. Найди программу через query (mode=search, types=["program"]) и открой её по ID.
+const checkProgram = `1. Найди программу через query (mode=search, filters={types:["program"]}) и открой её по ID.
 2. Сверь стадию, аудиторию, условия и срок приёма с запросом команды. Срок задачи и срок программы — разные вещи.
 3. В ответе обязательно дай ссылку на источник и дату последней проверки (sources[].checkedAt либо checkedOn).
 4. Если sources[].status = unverified, прямо скажи, что источник недоступен, и назови дату последней успешной проверки.
 5. Если даты или условия нет, так и напиши. Не додумывай.`;
-const matchExpert = `1. Опиши запрос команды одной фразой и найди экспертов: query (mode=search, types=["expert"]).
+const matchExpert = `1. Опиши запрос команды одной фразой и найди экспертов: query (mode=search, filters={types:["expert"]}).
 2. Открой профили по ID и объясни выбор совпадением компетенций со ссылкой на профиль. Нет явного совпадения — скажи об этом.
-3. Проверь, нет ли похожей открытой задачи: query (mode=list, types=["task"], relatedTo=<ID стартапа>).
+3. Проверь, нет ли похожей открытой задачи: query (mode=list, filters={types:["task"], relatedTo:<ID стартапа>}).
 4. Исполнителя бери из members list. Если имя подходит нескольким людям, уточни у пользователя.
 5. Свяжи стартап с экспертом (link advised_by) и создай одну задачу со ссылками about на стартап и эксперта.`;
 
