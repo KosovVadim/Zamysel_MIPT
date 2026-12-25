@@ -129,6 +129,7 @@ const user = z.object({ id, name: z.string(), login: z.string() });
 const ok = z.object({ ok: z.literal(true) });
 const login = z.string().trim().toLowerCase().min(3).max(120);
 const password = z.string().min(10).max(200);
+const newAccount = { name: z.string().trim().min(1).max(120), login, password };
 
 // ---------- HTTP ----------
 export type Endpoint = { summary: string; public?: boolean; query?: z.ZodObject; body?: z.ZodType; response: z.ZodType };
@@ -136,8 +137,10 @@ const P = '/projects/{projectId}';
 export const endpoints = {
   'GET /auth/providers': { summary: 'Доступные способы входа через внешние сервисы', public: true,
     response: z.object({ providers: z.array(z.enum(['github', 'google'])) }) },
+  'POST /auth/signup': { summary: 'Создать личную учётную запись', public: true,
+    body: z.strictObject(newAccount), response: z.object({ user }) },
   'POST /auth/register': { summary: 'Создать учётную запись по действующему приглашению. Приглашение не расходуется', public: true,
-    body: z.strictObject({ token: z.string().max(200), name: z.string().trim().min(1).max(120), login, password }), response: z.object({ user }) },
+    body: z.strictObject({ token: z.string().max(200), ...newAccount }), response: z.object({ user }) },
   'POST /auth/login': { summary: 'Войти', public: true, body: z.strictObject({ login, password: z.string().max(200) }), response: z.object({ user }) },
   'POST /auth/logout': { summary: 'Выйти', response: ok },
   'GET /me': { summary: 'Текущий человек и подключённые клиенты', response: z.object({ user, mcpUrl: z.string(),

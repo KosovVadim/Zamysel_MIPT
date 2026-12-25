@@ -40,6 +40,12 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
 
   const handlers: Record<EndpointKey, (c: Call) => Promise<unknown>> = {
     'GET /auth/providers': async () => ({ providers: social.enabled() }),
+    'POST /auth/signup': async ({ b, ip, setCookie }) => {
+      rate(`signup:${ip}`, 10, 600);
+      const user = await access.createUser(b);
+      setCookie(await access.openSession(user.id));
+      return { user };
+    },
     'POST /auth/register': async ({ b, setCookie }) => { const user = await access.register(b); setCookie(await access.openSession(user.id)); return { user }; },
     'POST /auth/login': async ({ b, ip, setCookie }) => { rate(`login:${b.login}:${ip}`, 10, 300); const user = await access.login(b.login, b.password); setCookie(await access.openSession(user.id)); return { user }; },
     'POST /auth/logout': async ({ session, setCookie }) => { await access.closeSession(session); setCookie(null); return { ok: true }; },

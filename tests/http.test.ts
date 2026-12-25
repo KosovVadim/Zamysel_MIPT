@@ -64,6 +64,24 @@ async function agent(access: string) {
   } };
 }
 
+test('Открытая регистрация создаёт личный аккаунт без доступа к чужому проекту', async () => {
+  const owner = await app.access.createUser({ login: 'signup-private-owner', name: 'Владелец', password: 'длинный-пароль' });
+  const privateProject = await app.createProject({ userId: owner.id, channel: 'system' }, { name: 'Закрытый проект', requestId: 'private' });
+  const visitor = browser(), account = { name: 'Новый участник', login: 'Signup.Test', password: 'регистрация-пароль' };
+  assert.equal((await visitor.raw('POST', '/api/v1/auth/signup', account, { Origin: 'https://other.example' })).status, 403);
+  const { user } = await visitor.call('POST', '/auth/signup', account);
+  assert.equal(user.login, 'signup.test');
+  assert.equal((await visitor.call('GET', '/me')).user.id, user.id);
+  assert.deepEqual((await visitor.call('GET', '/projects')).items, []);
+  await assert.rejects(visitor.call('GET', `/projects/${privateProject.id}/manifest`), { status: 404 });
+  await assert.rejects(browser().call('POST', '/auth/signup', account), { status: 409, code: 'LOGIN_TAKEN' });
+  const own = await visitor.call('POST', '/projects', { name: 'Мой проект', requestId: 'first-project' });
+  await visitor.call('POST', '/auth/logout');
+  const next = browser();
+  assert.equal((await next.call('POST', '/auth/login', { login: account.login, password: account.password })).user.id, user.id);
+  assert.deepEqual((await next.call('GET', '/projects')).items.map((item: { id: string }) => item.id), [own.id]);
+});
+
 test('A07 и A14: приглашение, задача от агента, статус из веба, дельта и история', async () => {
   const anna = browser(), boris = browser();
   await app.access.createUser({ login: 'anna', name: 'Анна', password: 'длинный-пароль-1' });

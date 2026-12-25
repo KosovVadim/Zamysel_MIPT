@@ -62,6 +62,26 @@ async function sound(page: Page, where: string) {
 }
 
 describe('интерфейс', { concurrency: 4 }, () => {
+  test('регистрация открывается с экрана входа и по прямой ссылке', async () => {
+    const w = await world();
+    try {
+      const { page, context, errors } = await phone(w, null);
+      try {
+        await page.goto('/?signup=1');
+        await page.waitForSelector('form[aria-label="Регистрация"] [name=name]');
+        await page.goto('/');
+        await page.click('button:text-is("Регистрация")');
+        await page.fill('[name=name]', 'Новый пользователь');
+        await page.fill('[name=login]', 'signup-ui');
+        await page.fill('[name=password]', 'длинный-пароль');
+        await page.click('button:text-is("Создать учётную запись")');
+        await page.waitForSelector('button:text-is("Новый проект")');
+        assert.equal(await page.locator('.tile').count(), 0);
+        assert.deepEqual(errors, []);
+      } finally { await context.close(); }
+    } finally { await w.stop(); }
+  });
+
   test('панель нод, шаблон, общая память, материалы и назначение задачи', async () => {
     const w = await world();
     try {
