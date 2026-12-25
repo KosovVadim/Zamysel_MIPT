@@ -146,6 +146,7 @@ function sheet(title, body, o = {}) {
   const panel = el.querySelector('.sheet');
   let y;
   panel.addEventListener('pointerdown', (e) => {
+    if(desktop.matches)return;
     if (e.target.closest('button, input, textarea, a, select') || panel.classList.contains('popover')) return;
     if (e.clientY - panel.getBoundingClientRect().top < 30) {
       y = e.clientY;
@@ -360,6 +361,97 @@ function settings() {
   if (source?.classList.contains('orb')) morph(layer.el.querySelector('.sheet'), source);
   showSettings(body);
 }
+const desktop = matchMedia('(min-width: 960px)');
+function desktopFrame(el,id) {
+  const jump = async target => {
+    if (target === id) return;
+    if (id) await back();
+    if (target) openProject(target);
+  };
+  const button = (label, glyph, action) => h('button',{onclick:action,title:label},art(glyph),label);
+  const projectsList = h('nav',{class:'projectList','aria-label':'Проекты'});
+  const rail = h('aside',{class:'rail'},projectsList,
+    button('Новый проект','plus',e=>newProject(e.currentTarget)),
+    h('div',{class:'utilities'},button('Уведомления','inbox',e=>readInbox(e.currentTarget)),button('Настройки','settings',settings)));
+  const find = h('button',{class:'globalFind',onclick:e=>desktopSearch(null,e.currentTarget)},art('search'),'Поиск вообще по всему',h('kbd',{},/Mac/.test(navigator.platform)?'⌘ K':'Ctrl + K'));
+  el.append(rail,find);
+  el.drawRail = () => {
+    const pos = projectsList.scrollTop;
+    projectsList.replaceChildren(...catalog.map((p,j)=>{
+      const [i,c] = /^\d[0-4]$/.test(p.icon)?[...p.icon].map(Number):[j%3,[0,3,2][j%3]];
+      return h('button',{title:p.id===id?'Меню проекта · '+p.name:p.name,'aria-current':p.id===id&&'page',onclick:()=>p.id===id?el.querySelector('.cap button:last-child').click():jump(p.id)},
+        h('span',{class:p.unread?'flag':''},emblem(i,c)),h('span',{},p.name));
+    }));
+    projectsList.scrollTop=pos;
+    projectsList.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+  };
+  el.drawRail();
+}
+function desktopSearch(scope,source){
+  const out=h('div',{class:'found'});
+  const input=h('input',{type:'search',placeholder:scope?'Поиск в проекте':'Поиск вообще по всему','aria-label':'Запрос'});
+  const form=h('div',{class:'desktopQuery'},art('search'),input,iconButton('close','Очистить поиск',()=>back()));
+  const s=searcher(out,input,scope,{request:q=>scope?call(scope,'POST','/query',q):api('POST','/query',q)});
+  const layer=sheet('Поиск',[form,out],{first:input,onClose:s.stop});
+  const panel=layer.el.querySelector('.sheet');
+  panel.classList.add('palette');
+  panel.querySelector('header').hidden=true;
+  const key='recent:'+me.id+':'+(scope?.id||'all');
+  const recent=()=>JSON.parse(sessionStorage.getItem(key)||'[]');
+  function suggestions(){
+    s.stop();
+    out.replaceChildren(...recent().map(q=>h('button',{class:'row',onclick:()=>{input.value=q;s.run();input.focus()}},icon('history'),q)));
+  }
+  suggestions();
+  input.oninput=()=>input.value.trim()?s.later():suggestions();
+  panel.addEventListener('keydown',e=>{
+    const rows=[...out.querySelectorAll('.row')];
+    if(!rows.length)return;
+    const i=rows.indexOf(document.activeElement);
+    if(e.key==='Enter'&&i<0){e.preventDefault();rows[0].click()}
+    if(['ArrowDown','ArrowUp'].includes(e.key)){
+      e.preventDefault();
+      const j=i+(e.key==='ArrowDown'?1:-1);
+      (rows[j]||input).focus();
+    }
+  });
+  const remember=()=>{const q=input.value.trim();if(q)sessionStorage.setItem(key,JSON.stringify([q,...recent().filter(v=>v!==q)].slice(0,8)))};
+  out.addEventListener('click',remember,true);
+  layer.onClose=()=>{remember();s.stop()};
+  if(source)morph(panel,source);
+}
+addEventListener('keydown',e=>{
+  if(!desktop.matches||e.defaultPrevented||e.isComposing||e.altKey||e.repeat)return;
+  const layer=top(), el=layer?.el;
+  if(!el)return;
+  if(e.key==='Escape'&&el.querySelector('.card')){e.preventDefault();back();return}
+  if(layer.sheet&&e.key==='Tab'){
+    const items=[...el.querySelectorAll('button:not(:disabled),a,input,textarea,select')].filter(n=>n.getClientRects().length);
+    if(items.length&&(!items.includes(e.target)||e.target===(e.shiftKey?items[0]:items.at(-1)))){
+      e.preventDefault();(e.shiftKey?items.at(-1):items[0]).focus();
+    }
+    return;
+  }
+  if(!el.matches('.room,.hub')||e.target.closest('input,textarea,select,[contenteditable=true]'))return;
+  const click=q=>el.querySelector(q)?.click();
+  if(e.ctrlKey||e.metaKey){
+    if(e.code==='KeyK'||e.code==='KeyF'){
+      e.preventDefault();desktopSearch(e.code==='KeyF'?layer.project:null,el.querySelector('.globalFind'));
+    }
+    return;
+  }
+  if(e.key==='?')sheet('Горячие клавиши',[
+    ['Ctrl / ⌘ K','Поиск по всем проектам'],['Ctrl / ⌘ F','Поиск в проекте'],['N','Новый проект'],['C','Создать задачу'],['1 · 2 · 3','Люди · Задачи · Вики'],['I','Уведомления'],['Esc','Закрыть окно']
+  ].map(([k,v])=>h('div',{class:'row'},v,h('kbd',{},k))));
+  else if(e.code==='KeyN')click('.rail>button');
+  else if(e.code==='KeyI')click('.utilities button');
+  else if(e.code==='Slash')click('.globalFind');
+  else if(layer.project&&e.code==='KeyC')edit(layer.project,'task');
+  else if(/^Digit[123]$/.test(e.code))click('.segments button:nth-child('+e.code.slice(-1)+')');
+  else return;
+  e.preventDefault();
+});
+
 function home() {
   const body = h('div', { class: 'gallery' }),
     inbox = round('inbox', 'Входящие', () => readInbox(inbox));
@@ -369,7 +461,7 @@ function home() {
     h('main', { class: 'scroll' }, body),
     dock(add),
   );
-  el.classList.add('hub');
+  el.classList.add('hub'); desktopFrame(el);
   mount({ el }, 0);
   refreshHome = () => showProjects(body, inbox);
   refreshHome();
@@ -389,6 +481,7 @@ async function showProjects(body, inbox) {
     } while (cursor);
     if (gen !== generation) return;
     catalog = items;
+    root.querySelectorAll('.hub,.room').forEach(el=>el.drawRail?.());
     const n = items.reduce((n, p) => n + p.unread, 0);
     if (n !== Number(inbox.dataset.count)) {
       inbox.dataset.count = n;
@@ -413,6 +506,7 @@ async function showProjects(body, inbox) {
       h(
         'div',
         { class: 'mosaic' },
+        h('span', { class: 'projectPrompt' }, 'Выберите проект'),
         items.map((p, index) => {
           const [i, c] = /^\d[0-4]$/.test(p.icon) ? [...p.icon].map(Number) : [index % 3, [0, 3, 2][index % 3]];
           return h(
@@ -633,7 +727,7 @@ async function showSettings(body) {
       h(
         'div',
         { class: 'settings' },
-        h('section', {}, h('h2', {}, 'Аккаунт'), h('div', {}, h('strong', {}, user.name), h('p', {}, user.login))),
+        h('section', {}, h('h2', {}, 'Аккаунт'), h('div', {}, h('strong', {}, user.name), h('p', {}, isGuest(user) ? 'Гостевой доступ действует в этом браузере до завершения сессии.' : user.login))),
         h(
           'section',
           {},
@@ -722,11 +816,12 @@ async function showSettings(body) {
               class: 'btn',
               onclick: (e) =>
                 busy(e.currentTarget, async () => {
+                  if (isGuest(user) && !confirm('После выхода вернуться в этот гостевой профиль не получится. Выйти?')) return;
                   await api('POST', '/auth/logout');
                   sessionStorage.clear();
                   localStorage.clear();
                   me = null;
-                  location.replace('/');
+                  location.replace('/?login=1');
                 }),
             },
             'Выйти',
@@ -848,6 +943,7 @@ function dock(main, p) {
     { class: 'dock' },
     main,
     round('search', p ? 'Поиск в проекте' : 'Поиск по всем проектам', () => {
+      if(desktop.matches)return desktopSearch(p,bar.querySelector('.orb'));
       const input = h('input', {
           type: 'search',
           maxlength: 1000,
@@ -939,9 +1035,9 @@ function dock(main, p) {
   return bar;
 }
 function openProject(id, depth, onboard = false) {
-  const p = project(id),
-    body = h('div'),
-    scroll = h('main', { class: 'scroll middle' }, body);
+  const p = project(id);
+  let body = h("div");
+  const scroll = h("main", { class: "scroll middle" }, body);
   const title = heading(''),
     tabs = h('nav', { class: 'segments', 'aria-label': 'Разделы проекта' });
   const menu = round('dots', 'Меню проекта', actions);
@@ -957,7 +1053,7 @@ function openProject(id, depth, onboard = false) {
     scroll,
     dock(tabs, p),
   );
-  el.classList.add('room');
+  el.classList.add('room'); desktopFrame(el,id);
   p.rename = (name) => {
     title.textContent = name;
     document.title = name;
@@ -1000,10 +1096,10 @@ function openProject(id, depth, onboard = false) {
             }),
           ),
         option('node', 'Ноды', () => choose(p.manifest.views.find((v) => v.id === 'nodes'))),
-        option('settings', 'Настройки', settings),
+        !desktop.matches && option('settings', 'Настройки', settings),
       ].filter(Boolean),
     );
-    morph(panel, menu);
+    morph(panel, desktop.matches ? el.querySelector('.rail [aria-current]') : menu);
   }
   p.showPeople = () => {
     if (view !== people) return;
@@ -1065,6 +1161,8 @@ function openProject(id, depth, onboard = false) {
     localStorage.setItem('view:' + id, v.id);
     state = [];
     scroll.scrollTop = 0;
+    body = h("div");
+    scroll.replaceChildren(body);
     fly(body, [
       { opacity: 0, transform: 'translateY(10px)' },
       { opacity: 1, transform: 'none' },
@@ -2234,6 +2332,21 @@ function credentials(token, done, signup = false) {
   show();
   return box;
 }
+// Demo only. Invitations keep their guest path when the public demo ends.
+const demoGuestAccess = true;
+const isGuest = user => /^guest-[a-f0-9]{32}$/.test(user?.login);
+async function guestSession(token) {
+  const start = async () => {
+    const current = await whoami();
+    if (current) return current;
+    const id = newId();
+    const account = { name: 'Гость ' + id.slice(0, 4).toUpperCase(), login: 'guest-' + id, password: newId() + newId() };
+    // Only the existing HttpOnly session cookie persists.
+    const { user } = await api('POST', token ? '/auth/register' : '/auth/signup', token ? { ...account, token } : account);
+    return user;
+  };
+  return navigator.locks ? navigator.locks.request('zamysel-guest', start) : start();
+}
 async function inviteGate(token) {
   gate('Приглашение', skeleton(2));
   const leave = () => {
@@ -2242,31 +2355,25 @@ async function inviteGate(token) {
   };
   try {
     const i = await api('POST', '/invites/preview', { token }),
-      user = await whoami();
+      user = await guestSession(token);
     const accept = async () => {
       const r = await api('POST', '/invites/accept', { token });
       sessionStorage.removeItem('invite');
       history.replaceState(null, '', `#/p/${r.projectId}`);
       await boot();
     };
+    if (isGuest(user)) return await accept();
     gate(
       `Проект «${i.projectName}»`,
       h('p', {}, `Вас приглашает ${i.invitedBy}. Ссылка действует до ${moment(i.expiresAt)}.`),
-      user
-        ? h(
-            'div',
-            { class: 'form' },
-            h('p', {}, `Вы вошли как ${user.name}.`),
-            h(
-              'button',
-              { type: 'button', class: 'btn main wide', onclick: (e) => busy(e.currentTarget, accept) },
-              'Вступить в проект',
-            ),
-            h('button', { type: 'button', class: 'btn quiet', onclick: leave }, 'Не сейчас'),
-          )
-        : credentials(token, accept),
+      h('div', { class: 'form' },
+        h('p', {}, `Вы вошли как ${user.name}.`),
+        h('button', { type: 'button', class: 'btn main wide', onclick: (e) => busy(e.currentTarget, accept) }, 'Вступить в проект'),
+        h('button', { type: 'button', class: 'btn quiet', onclick: leave }, 'Не сейчас'),
+      ),
     );
   } catch (e) {
+    if (e.code !== 'NETWORK') sessionStorage.removeItem('invite');
     gate(
       'Приглашение не открылось',
       h('p', {}, e.message),
@@ -2352,9 +2459,11 @@ async function boot() {
   if (consent) return consentGate(consent);
   if (sessionStorage.getItem('invite')) return inviteGate(sessionStorage.getItem('invite'));
   try {
-    me = await whoami();
+    const params = new URLSearchParams(location.search);
+    const direct = demoGuestAccess && !params.has('login') && !params.has('signin_error');
+    me = direct ? await guestSession() : await whoami();
   } catch (e) {
-    return gate('Нет связи', h('p', {}, e.message), h('button', { type: 'button', class: 'btn', onclick: boot }, 'Повторить'));
+    return gate('Не удалось открыть «Замысел»', h('p', {}, e.message), h('button', { type: 'button', class: 'btn', onclick: boot }, 'Повторить'));
   }
   if (!me)
     return gate(
@@ -2371,3 +2480,4 @@ async function boot() {
   route(depth);
 }
 boot();
+
