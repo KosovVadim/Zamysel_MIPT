@@ -879,3 +879,10 @@ button:active:not(:disabled) {
  .rail button,.room .segments button,.globalFind,.sheet button{cursor:pointer}
  .room .segments button{border:0}
 }
+.projectPrompt {display:none}
+@media(min-width:960px){
+  .hub .mosaic > .tile {display:none}
+  .hub .mosaic {display:flex;align-items:center;justify-content:center;height:100%}
+  .hub .gallery:has(.projectPrompt) {height:100%}
+  .projectPrompt {display:block;color:#77797d;font-size:18px;font-weight:600}
+}
