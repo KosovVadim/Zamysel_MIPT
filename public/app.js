@@ -506,6 +506,7 @@ async function showProjects(body, inbox) {
       h(
         'div',
         { class: 'mosaic' },
+        h('span', { class: 'projectPrompt' }, 'Выберите проект'),
         items.map((p, index) => {
           const [i, c] = /^\d[0-4]$/.test(p.icon) ? [...p.icon].map(Number) : [index % 3, [0, 3, 2][index % 3]];
           return h(
