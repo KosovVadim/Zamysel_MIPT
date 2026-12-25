@@ -2140,8 +2140,8 @@ const gate = (title, ...kids) => {
   root.replaceChildren(h('div', { class: 'screen' }, h('main', { class: 'scroll' }, h('div', { class: 'gate' }, mark(), t, kids))));
   t.focus();
 };
-function credentials(token, done) {
-  let fresh = !!token;
+function credentials(token, done, signup = false) {
+  let fresh = !!token || signup;
   const box = h('div', {}),
     field = (label, name, a, hint) =>
       h('label', {}, label, h('input', { class: 'input', name, required: true, ...a }), hint && h('small', {}, hint));
@@ -2163,6 +2163,7 @@ function credentials(token, done) {
     })
     .catch(() => {});
   const show = () => {
+    const endpoint = fresh ? (token ? '/auth/register' : '/auth/signup') : '/auth/login';
     const error = h(
       'p',
       { class: 'error', role: 'alert' },
@@ -2173,6 +2174,7 @@ function credentials(token, done) {
         'form',
         {
           class: 'form',
+          'aria-label': fresh ? 'Регистрация' : 'Вход',
           onsubmit: (e) => {
             e.preventDefault();
             error.textContent = '';
@@ -2180,7 +2182,7 @@ function credentials(token, done) {
             busy(
               e.submitter,
               async () => {
-                await api('POST', fresh ? '/auth/register' : '/auth/login', fresh ? { ...v, token } : v);
+                await api('POST', endpoint, fresh && token ? { ...v, token } : v);
                 await done();
               },
               (x) => {
@@ -2210,19 +2212,19 @@ function credentials(token, done) {
         ),
         error,
         h('button', { class: 'btn main wide' }, fresh ? 'Создать учётную запись' : 'Войти'),
-        token &&
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'btn quiet',
-              onclick: () => {
-                fresh = !fresh;
-                show();
-              },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn quiet',
+            onclick: () => {
+              fresh = !fresh;
+              show();
+              box.querySelector('input')?.focus();
             },
-            fresh ? 'У меня уже есть учётная запись' : 'Создать новую учётную запись',
-          ),
+          },
+          fresh ? 'У меня уже есть учётная запись' : token ? 'Создать новую учётную запись' : 'Регистрация',
+        ),
       ),
       social,
       privacyLink(),
@@ -2356,8 +2358,8 @@ async function boot() {
   if (!me)
     return gate(
       'Физтех.Замысел',
-      h('p', {}, 'Войдите, чтобы создать свой проект. Чтобы вступить в проект команды, откройте приглашение.'),
-      credentials(null, boot),
+      h('p', {}, 'Войдите или зарегистрируйтесь, чтобы создать свой проект. Для участия в проекте команды откройте приглашение.'),
+      credentials(null, boot, new URLSearchParams(location.search).get('signup') === '1'),
     );
   root.replaceChildren();
   stack.length = 0;
