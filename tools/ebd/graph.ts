@@ -96,7 +96,8 @@ export function analyze() {
       const target = symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
       const decl = target.valueDeclaration ?? target.declarations[0];
       if (!decl) return;
-      const file = relative(process.cwd(), decl.path).replaceAll('\\', '/');
+      // На дисках без учёта регистра TypeScript отдаёт путь строчными буквами: /users/… вместо /Users/….
+      const file = relative(process.cwd().toLowerCase(), decl.path.toLowerCase()).replaceAll('\\', '/');
       if (!file.startsWith('src/')) return;
       const to = declarations.get(file + ':' + decl.resolve()?.pos);
       const { owner, at, expr } = calls[i];
