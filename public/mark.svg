@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <path fill="#C5B6FF" d="M1 9 16 1l15 8-15 8z"/>
-  <path fill="#AB92FF" d="m1 16 5-2.7 10 5.4 10-5.4 5 2.7-15 8z"/>
-  <path fill="#8C70EF" d="m1 23 5-2.7 10 5.4 10-5.4 5 2.7-15 8z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1920" width="192" height="192">
+  <title>Физтех.Замысел</title>
+  <circle cx="960" cy="960" r="960" fill="#fff"/>
+  <path fill="#0c0d10" fill-rule="evenodd" d="M555.5 579.5A795 795 0 0 1 1529.1 1141.7A45 45 0 0 1 1497.3 1196.8L773.1 1390.8A45 45 0 0 1 718 1359L523.7 634.6A45 45 0 0 1 555.5 579.5ZM815.8 644.1A705 705 0 0 1 1429.1 1121.6L806.6 1288.4Z"/>
 </svg>
