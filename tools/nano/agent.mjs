@@ -1,7 +1,8 @@
 import https from 'node:https'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { answer } from './rag.mjs'
+if(process.env.STATE_DIRECTORY) process.chdir(process.env.STATE_DIRECTORY)
+const {answer}=await import('./rag.mjs')
 
 const {login,password,id,node} = JSON.parse(readFileSync('account.json'))
 const host='zamysel-production.up.railway.app'
@@ -42,10 +43,21 @@ async function documents() {
   const docs=[]
   let cursor
   do{
-    const page=await api('/query',{projectId:id,mode:'list',filters:{types:['note','shared_context']},limit:100,cursor})
+    const page=await api('/query',{projectId:id,mode:'list',filters:{types:['note','shared_context','task','file']},limit:100,cursor})
     for(const item of page.items) {
+      if(item.type==='task' && (item.fields.description==='Инфобот · RAG' ||
+        item.fields.description==='Рассчитать объём архива с резервом по правилам проекта.'))continue
       const full=await api(project+'/objects/'+item.id)
-      docs.push({id:item.id,title:full.title,version:full.version,body:[full.fields.summary,full.fields.body].filter(Boolean).join('\n')})
+      const parts=[full.fields.summary,full.fields.body,full.fields.description,full.fields.result]
+      if(item.type==='file' && full.file?.status==='ready'){
+        let page=1
+        do{
+          const content=await api(project+'/files/'+item.id+'?page='+page)
+          parts.push(content.text)
+          page=content.nextPage
+        }while(page)
+      }
+      docs.push({id:item.id,title:full.title,version:full.version,body:parts.filter(Boolean).join('\n')||full.title})
     }
     cursor=page.nextCursor
   }while(cursor)

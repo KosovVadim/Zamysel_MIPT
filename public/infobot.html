@@ -12,7 +12,7 @@
 <body>
 <main>
 <header><a href="/"><img src="/mark.svg" width="30" height="30" alt="">Физтех.Замысел</a>
-<a id="project">Открыть проект ↗</a></header>
+<a id="project" href="#overview">Открыть проект ↗</a></header>
 <div id="error" role="alert"></div>
 <div class="intro"><div><small id="name">Медиатека</small><h1>Чат с Инфоботом</h1></div>
 <select aria-label="История вопросов" id="history"></select></div>
@@ -34,5 +34,12 @@
 <small id="models"></small>
 </article>
 </section>
+<dialog id="overview">
+<div class="line"><h2 id="overviewTitle">Проект</h2><button id="close" aria-label="Закрыть">×</button></div>
+<p id="description"></p><h2>Нода</h2><p id="node"></p>
+<h2>Задачи чата</h2><div id="board"></div>
+<h2>Материалы проекта</h2><div id="materials"></div>
+<a id="full">Редактирование · вход в проект ↗</a>
+</dialog>
 </main>
 </body></html>

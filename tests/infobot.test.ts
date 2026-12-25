@@ -14,6 +14,9 @@ test('Чат Nano: доступ, повтор отправки, выдача п�
     await assert.rejects(ask('invalid'));
     await assert.rejects(ask(''));
     await assert.rejects(ask(token,{question:'  ',requestId:randomUUID()}));
+    await t.create(t.anna,'note','Правила',{body:'Проверяет Анна'});
+    const overview=await ask(token,{overview:true});
+    assert.ok(overview.docs?.some(d=>d.body==='Проверяет Анна'));
     const input={question:'Кто проверяет монтаж?',requestId:randomUUID()};
     const {tasks:[task]}=await ask(token,input);
     assert.equal(task.status,'todo');

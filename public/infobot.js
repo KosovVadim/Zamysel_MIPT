@@ -11,7 +11,10 @@ const statuses={todo:'В очереди',doing:'В работе',blocked:'Ост
 const date=value=>new Date(value).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
 function draw(){
   const task=data.tasks.find(t=>t.id===selected)||data.tasks[0]
-  if(!task)return
+  if(!task){
+    el('answer').textContent='Задайте первый вопрос по проекту.'
+    return
+  }
   selected=task.id
   history.value=selected
   let report
@@ -19,8 +22,8 @@ function draw(){
     try{report=JSON.parse(task.result)}catch{report=null}
   }
   const base='/#/p/'+data.projectId
-  el('project').href=base
-  el('project').textContent=key?'Проект · вход ↗':'Открыть проект ↗'
+  el('full').href=base
+  el('project').textContent='Обзор проекта →'
   el('question').textContent=task.title
   el('status').textContent=statuses[task.status]
   el('answer').textContent=report?.answer||task.result||(task.status==='doing'?'Nano подбирает фрагменты и формирует ответ…':'Задача назначена ноде Nano. Жду начала работы…')
@@ -41,12 +44,33 @@ function draw(){
   }
   el('models').textContent=report?'Nano · '+report.engine+' → '+report.model+' · SQLite':''
 }
+async function request(body){
+  const response=await fetch('/infobot',{method:'POST',headers:{'Content-Type':'application/json','X-Chat-Key':key},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)})
+  const result=await response.json()
+  if(!response.ok)throw Error(result.error.message)
+  return result
+}
+el('close').onclick=()=>el('overview').close()
+el('project').onclick=async e=>{
+  e.preventDefault()
+  try{
+    const info=await request({overview:true})
+    el('overviewTitle').textContent=info.name
+    el('description').textContent=info.description
+    el('node').textContent=info.node+' · '+info.purpose
+    el('board').replaceChildren(...data.tasks.map(t=>h('button',{onclick:()=>{
+      selected=t.id
+      draw()
+      el('overview').close()
+    }},statuses[t.status]+' · '+t.title)))
+    el('materials').replaceChildren(...info.docs.map(d=>h('details',{},h('summary',{},d.title+' · v'+d.version),h('p',{},d.body))))
+    el('overview').showModal()
+  }catch(e){el('error').textContent=e.message}
+}
 async function load(body={}){
   clearTimeout(timer)
   try{
-    const response=await fetch('/infobot',{method:'POST',headers:{'Content-Type':'application/json','X-Chat-Key':key},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)})
-    const result=await response.json()
-    if(!response.ok)throw Error(result.error.message)
+    const result=await request(body)
     data=result
     el('error').textContent=''
     el('name').textContent=data.name
@@ -76,7 +100,7 @@ form.onsubmit=async e=>{
   sending=field.disabled=false
 }
 field.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit()}}
-for(const q of ['Кто проверяет монтаж?','Когда делают резервную копию?','Сколько места нужно для 18 лекций?','Как оформить афишу?']){
+for(const q of ['Кто проверяет монтаж?','Кто и когда делает резервную копию?','Сколько места нужно для 18 лекций?','Как оформить афишу?']){
   el('examples').append(h('button',{onclick:()=>{field.value=q;field.focus()}},q))
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!sending)load()})

@@ -9,7 +9,7 @@ const nano = '4720a200-3e46-47d4-9529-8cb610269e4a';
 const marker = 'Инфобот · RAG';
 
 export async function chat(db: Database, graph: Graph, token: string, session: () => Promise<string>,
-  input: { question?: string; requestId?: string }, traceId: string,
+  input: { question?: string; requestId?: string; overview?: boolean }, traceId: string,
   projectId = mediaProject, nodeId = nano) {
   const [owner] = await db.query<{ user_id: string; memory: string }>(
     `select m.user_id, n.fields->>'memory' as memory from memberships m
@@ -19,7 +19,13 @@ export async function chat(db: Database, graph: Graph, token: string, session: (
   if (token && !owner.memory?.endsWith('· '+sha(token))) throw notFound();
   const ctx: Ctx = { userId: token ? owner.user_id : await session(), channel: 'web' };
   await requireMember(db, ctx, projectId);
-  const [project] = await db.query('select name from projects where id=$1', [projectId]);
+  const [project] = await db.query('select name, description from projects where id=$1', [projectId]);
+  if (input.overview === true) {
+    const docs = await db.query(`select id,title,version, left(fields->>'body',10000) as body from objects
+      where project_id=$1 and deleted_at is null and type in ('note','shared_context') order by title limit 100`,[projectId]);
+    const profile = await graph.get(ctx, projectId, nodeId);
+    return { name:project.name, description:project.description, node:profile.title, purpose:profile.fields.purpose, docs, tasks:[] };
+  }
   if (input.question !== undefined) {
     const title = input.question.trim();
     if (!title || title.length > 300 || !input.requestId || !/^[a-f0-9-]{36}$/.test(input.requestId))

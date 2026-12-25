@@ -71,6 +71,14 @@ export async function answer(id,question,docs) {
   const math=/\d+\s*(лекц|видео|запис|заняти)/iu.test(question)
   const selected=chunks.filter((c,i)=>i===0 || c.score>=chunks[0].score-0.09 ||
     (math && /ГБ|резерв \d+%/iu.test(c.body))).slice(0,4)
+  // Only cite passages actually included in the prompt.
+  let remaining=1650
+  for(const [i,chunk] of selected.entries()){
+    const budget=remaining-chunk.title.length-10
+    if(budget<20){selected.length=i;break}
+    chunk.body=chunk.body.slice(0,budget)
+    remaining=budget-chunk.body.length
+  }
   const context=selected.map((c,i)=>'['+(i+1)+'] '+c.title+' — '+c.body).join('\n').slice(0,1700)
   const calculation=capacity(question,context)
   let text='В материалах проекта нет ответа на этот вопрос.'
