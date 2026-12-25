@@ -1647,7 +1647,7 @@ function openObject(p, id, depth) {
         .filter(([k]) => !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '')
         .map(([k, f]) => h('section', {}, o.type === 'note' && k === 'body' ? null : h('h2', {}, f.label), value(p, f, o.fields[k]))),
       o.file ? filePart(p, o, pages, () => alive) : '',
-      (isTask || def.relations.context || extra.length > 0) &&
+      !(isTask || def.relations.context || extra.length) ? '' :
         h(
           'div',
           { class: 'actions' },
