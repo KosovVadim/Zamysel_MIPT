@@ -363,10 +363,16 @@ function settings() {
 }
 const desktop = matchMedia('(min-width: 960px)');
 function desktopFrame(el,id) {
-  const jump = async target => {
-    if (target === id) return;
-    if (id) await back();
-    if (target) openProject(target);
+  const jump = target => {
+    if (target === id || top()?.el !== el) return;
+    if (!id) return openProject(target);
+    // Replace the room in the same history slot without exposing the hub.
+    const pos = projectsList.scrollTop;
+    const previous = stack.pop();
+    history.replaceState({ depth: previous.depth }, '', '#/p/' + target);
+    previous.switching = true;
+    drop(previous);
+    openProject(target, previous.depth, false, pos);
   };
   const button = (label, glyph, action) => h('button',{onclick:action,title:label},art(glyph),label);
   const projectsList = h('nav',{class:'projectList','aria-label':'Проекты'});
@@ -1034,7 +1040,8 @@ function dock(main, p) {
   );
   return bar;
 }
-function openProject(id, depth, onboard = false) {
+function openProject(id, depth, onboard = false, railPosition = null) {
+  const switching = railPosition !== null;
   const p = project(id);
   let body = h("div");
   const scroll = h("main", { class: "scroll middle" }, body);
@@ -1157,13 +1164,14 @@ function openProject(id, depth, onboard = false) {
         h('button', { 'aria-label': t.title, 'aria-current': t.id === v.id && 'page', onclick: () => choose(t) }, art(t.id)),
       ),
     );
+    const animateTab = !switching || !!view;
     view = v;
     localStorage.setItem('view:' + id, v.id);
     state = [];
     scroll.scrollTop = 0;
     body = h("div");
     scroll.replaceChildren(body);
-    fly(body, [
+    if (animateTab) fly(body, [
       { opacity: 0, transform: 'translateY(10px)' },
       { opacity: 1, transform: 'none' },
     ]);
@@ -1300,13 +1308,18 @@ function openProject(id, depth, onboard = false) {
     },
     onClose: () => {
       p.fleet?.cancel();
-      refreshHome();
+      if (!layer.switching) refreshHome();
       document.title = 'Физтех.Замысел';
     },
   };
   if (depth) mount(layer, depth);
   else open(layer, `#/p/${id}`);
-  if (onboard) {
+  if (switching) {
+    el.querySelector('.projectList').scrollTop = railPosition;
+    for (const part of el.querySelectorAll(':scope > .dock, :scope > .middle, .cap h1, .cap .orb:last-child svg')) {
+      part.style.animation = 'none';
+    }
+  } else if (onboard) {
     el.classList.add('onboarding');
     menu.replaceChildren(art('settings'));
     inviteSheet(p);
