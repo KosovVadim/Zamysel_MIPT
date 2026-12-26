@@ -1,5 +1,5 @@
-import { h } from '/ui.js'
-import { knowledgeGraph, readAnswer } from '/knowledge.js'
+import { api, h } from '/ui.js'
+import { evidence, knowledgeGraph, readAnswer } from '/knowledge.js'
 
 const el=id=>document.getElementById(id)
 const key=location.hash.slice(1)
@@ -50,23 +50,44 @@ async function request(body){
   return result
 }
 el('closeGraph').onclick=()=>el('graph').close()
+let graph
+el('graph').onclose=()=>{
+  graph?.destroy()
+  el('graphBody').replaceChildren()
+}
 el('showGraph').onclick=async()=>{
   const body=el('graphBody')
   body.textContent='Загружаю связи…'
   el('graph').showModal()
   try{
-    const info=await request({overview:true})
     const task=data.tasks.find(t=>t.id===selected)
-    const node={id:data.nodeId,type:'node',title:info.node,links:info.materials}
-    const object=task?{...task,type:'task'}:node
-    const open=key?null:id=>window.open('/#/p/'+data.projectId+'/o/'+id,'_blank','noopener')
-    body.replaceChildren(knowledgeGraph({
-      object,node,open,
-      shared:info.docs.filter(d=>d.type==='shared_context'),
-      report:readAnswer(task)
-    }))
+    const report=readAnswer(task)
+    let items,open
+    if(key){
+      const info=await request({overview:true})
+      const node={id:data.nodeId,type:'node',title:info.node,links:info.materials,sources:[]}
+      const docs=info.docs.map(d=>({...d,links:[],sources:[]}))
+      const tasks=data.tasks.map(t=>({...t,type:'task',sources:readAnswer(t)?.sources.map(s=>s.id)??[]}))
+      items=[node,...docs,...tasks]
+      open=id=>{
+        const item=items.find(n=>n.id===id)
+        const dialog=el('graphCard')
+        el('graphCardTitle').textContent=item.title
+        const text=item.body??(item===node?info.purpose:readAnswer(item)?.answer??statuses[item.status])
+        el('graphCardBody').textContent=text
+        dialog.showModal()
+      }
+    }else{
+      items=(await api('GET','/projects/'+data.projectId+'/graph')).items
+      open=id=>window.open('/#/p/'+data.projectId+'/o/'+id,'_blank','noopener')
+    }
+    if(!el('graph').open)return
+    graph=knowledgeGraph({items,initialId:task?.id??data.nodeId,open})
+    body.replaceChildren(graph.root)
+    if(report)body.append(evidence(report,key?null:open))
   }catch(error){body.textContent=error.message}
 }
+el('closeGraphCard').onclick=()=>el('graphCard').close()
 el('close').onclick=()=>el('overview').close()
 el('project').onclick=async e=>{
   e.preventDefault()

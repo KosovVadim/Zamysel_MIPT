@@ -171,6 +171,8 @@ export const endpoints = {
   [`GET ${P}/nodes/{id}/context`]: { summary: 'Профиль, общие и прикреплённые материалы ноды и её задачи', query: contextParams,
     response: z.object({ node: card, task: card.nullable(), items: z.array(card.extend({ scope: z.enum(['shared','node','task']),
       fileStatus: z.string().nullable(), excerpt: z.string().nullable() })), nextCursor: id.nullable() }) },
+  [`GET ${P}/graph`]: { summary: 'Объекты, связи и ID источников ответов для графа проекта',
+    response: z.object({ items: z.array(z.object({ id, type: z.string(), title, links: z.array(link), sources: z.array(id) })) }) },
   [`GET ${P}/objects/{id}`]: { summary: 'Карточка целиком', response: objectDto },
   [`POST ${P}/mutations`]: { summary: 'Пакет независимых изменений', body: z.strictObject({ operations }), response: mutationResults },
   [`POST ${P}/sync`]: { summary: 'Изменения с курсора', body: z.strictObject({ cursor, filters: filters.optional(), limit: limit.optional() }), response: syncResponse },
