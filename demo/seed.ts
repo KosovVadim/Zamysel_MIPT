@@ -84,11 +84,10 @@ export async function seedDemo(app: App, dataDir: string) {
   await app.files.idle();
   return { projectId: project.id, closedProjectId: closed.id, ctx, accountsFile: file };
 }
-/** Удаляет только помеченное как демо. Обычные проекты и люди не затрагиваются. */
+/** Удаляет только демопроекты. Демолюди остаются: их пароли и подключённые ассистенты переживают сброс между репетициями. */
 export async function resetDemo(app: App) {
   const files = await app.db.query<{ object_key: string }>('select a.object_key from attachments a join objects o on o.id = a.object_id join projects p on p.id = o.project_id where p.demo');
   const projects = await app.db.query('delete from projects where demo returning id');
-  await app.db.query('delete from users u where demo and not exists (select 1 from memberships m where m.user_id = u.id)');
   await app.files.removeBytes(files.map(f => f.object_key));
   return projects.length;
 }

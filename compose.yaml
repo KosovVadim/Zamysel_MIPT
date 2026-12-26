@@ -27,13 +27,12 @@ services:
       ZAMYSEL_MODE: ${ZAMYSEL_MODE:-local}
       APP_SECRET: ${APP_SECRET:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
-      EMBEDDINGS: ${EMBEDDINGS:-off}
+      EMBEDDINGS: ${EMBEDDINGS:-local}
     ports:
       - "127.0.0.1:${ZAMYSEL_HTTP_PORT:-3000}:3000"
     volumes:
       - data:/var/lib/zamysel/data
       - files:/var/lib/zamysel/files
-      - models:/var/lib/zamysel/models
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
       interval: 5s
@@ -45,4 +44,3 @@ volumes:
   postgres:
   data:
   files:
-  models:

@@ -18,7 +18,7 @@
     "measure": "node scripts/measure.ts",
     "check": "tsc && npm run test:ebd && npm test && npm run test:postgres && npm run test:ui",
     "migrate": "node --env-file-if-exists=.env scripts/cli.ts migrate",
-    "model": "node --env-file-if-exists=.env scripts/cli.ts model",
+    "model": "node --env-file-if-exists=.env scripts/model.ts",
     "openapi": "node scripts/cli.ts openapi",
     "user": "node --env-file-if-exists=.env scripts/cli.ts user",
     "demo": "node --env-file-if-exists=.env scripts/cli.ts demo",

@@ -1,7 +1,7 @@
 // Приватные файлы: короткоживущая ссылка → байты → проверка → извлечение текста. Плюс очередь индексации.
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -30,10 +30,10 @@ export class Files {
   #path(key: string) { return join(this.dir, uuid(key)); } // ключ создаёт сервер, имя файла в путь не попадает
 
   // ---------- Загрузка и чтение ----------
-  prepare(ctx: Ctx, projectId: string, input: { name: string; mime: string; size: number; requestId: string }) {
+  prepare(ctx: Ctx, projectId: string, input: { name: string; mime: string; size: number; requestId: string }, id: string = randomUUID()) {
     if (!TYPES[input.mime]) throw new Fault(422, 'UNSUPPORTED_TYPE', 'Поддерживаются текст, Markdown и PDF.', { path: 'mime' });
     return write(this.db, ctx, projectId, async tx => {
-      const id = randomUUID(), token = secret();
+      const token = secret();
       await tx.query(`insert into transfers(id, project_id, user_id, token_hash, direction, object_key, name, mime, size, expires_at)
         values ($1,$2,$3,$4,'upload',$5,$6,$7,$8, now() + make_interval(mins => $9))`, [id, projectId, ctx.userId, sha(token), randomUUID(), input.name, input.mime, input.size, TTL_MIN]);
       const [t] = await tx.query('select expires_at from transfers where id = $1', [id]);
@@ -84,6 +84,22 @@ export class Files {
     this.kick();
     const [f] = await this.db.query('select status from attachments where object_id = $1', [fileId]);
     return { fileId, status: f.status };
+  }
+  /** Текст одним вызовом: у агентов в ChatGPT и claude.ai нет сети, чтобы передать байты по ссылке. Повтор requestId вернёт тот же файл. */
+  async upload(ctx: Ctx, projectId: string, input: { name: string; mime: string; text: string; requestId: string }) {
+    if (TYPES[input.mime] !== 'text') throw new Fault(422, 'UNSUPPORTED_TYPE', 'Текстом передаются text/plain и text/markdown. Для PDF используйте prepare.', { path: 'mime' });
+    await requireMember(this.db, ctx, projectId);
+    const h = createHash('sha256').update(JSON.stringify(['upload', ctx.userId, projectId, input.requestId])).digest('hex');
+    const uploadId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`, bytes = Buffer.from(input.text);
+    const [done] = await this.db.query(`select t.name, t.mime, t.object_id, a.sha256 from transfers t left join attachments a on a.object_id = t.object_id where t.id = $1`, [uploadId]);
+    if (done?.object_id) {
+      if (done.name !== input.name || done.mime !== input.mime || done.sha256 !== sha(bytes)) throw new Fault(409, 'IDEMPOTENCY_MISMATCH', 'Этот requestId уже использован для другого файла. Возьмите новый.');
+    } else {
+      if (done) await this.db.query('delete from transfers where id = $1 and object_id is null', [uploadId]); // прошлая попытка оборвалась до сохранения
+      const { url } = await this.prepare(ctx, projectId, { ...input, size: bytes.length }, uploadId);
+      await this.transfer(url.slice(url.lastIndexOf('/') + 1), 'PUT', new Blob([bytes]).stream());
+    }
+    return this.complete(ctx, projectId, { uploadId, requestId: input.requestId });
   }
   async read(ctx: Ctx, projectId: string, id: string, page?: number, download = false) {
     await requireMember(this.db, ctx, projectId);

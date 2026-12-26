@@ -14,6 +14,16 @@ function redirectAllowed(value: unknown) {
   return !u.hash && !u.username && !u.password && (u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)));
 }
 
+/** Приложение на компьютере каждый раз слушает новый порт, поэтому для loopback порт не сравнивается (RFC 8252, 7.3). */
+function sameRedirect(registered: string, asked: string) {
+  if (registered === asked) return true;
+  if (!redirectAllowed(asked)) return false;
+  const a = new URL(registered), b = new URL(asked);
+  if (a.protocol !== 'http:' || b.protocol !== 'http:') return false;
+  a.port = b.port = '';
+  return a.href === b.href;
+}
+
 export class OAuth {
   db: Database; access: Access; origin: string;
   constructor(db: Database, access: Access, origin: string) { this.db = db; this.access = access; this.origin = origin; }
@@ -29,7 +39,7 @@ export class OAuth {
   metadata(path: string) {
     const o = this.origin;
     if (path === '/.well-known/oauth-authorization-server') return { issuer: o, authorization_endpoint: `${o}/oauth/authorize`, token_endpoint: `${o}/oauth/token`, registration_endpoint: `${o}/oauth/register`, revocation_endpoint: `${o}/oauth/revoke`,
-      response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], scopes_supported: ['mcp'] };
+      response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], scopes_supported: ['mcp'], authorization_response_iss_parameter_supported: true };
     if (['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'].includes(path)) return { resource: `${o}/mcp`, authorization_servers: [o], bearer_methods_supported: ['header'], scopes_supported: ['mcp'], resource_name: 'Физтех.Замысел' };
     return null;
   }
@@ -45,7 +55,7 @@ export class OAuth {
   async authorize(p: URLSearchParams) {
     const clientId = p.get('client_id') ?? '', redirect = p.get('redirect_uri') ?? '';
     const [client] = isUuid(clientId) ? await this.db.query<{ redirect_uris: string[] }>('select redirect_uris from oauth_clients where id = $1', [clientId]) : [];
-    if (!client?.redirect_uris.includes(redirect)) throw bad('invalid_request', 'Неизвестный клиент или адрес возврата.');
+    if (!client?.redirect_uris.some(r => sameRedirect(r, redirect))) throw bad('invalid_request', 'Неизвестный клиент или адрес возврата.');
     if (p.get('response_type') !== 'code' || p.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(p.get('code_challenge') ?? '')) throw bad('invalid_request', 'Нужен PKCE S256.');
     if (p.has('resource') && p.get('resource')!.replace(/\/$/, '') !== `${this.origin}/mcp`) throw bad('invalid_target');
     const id = secret();
@@ -64,6 +74,7 @@ export class OAuth {
       if (!r) throw new Fault(410, 'REQUEST_EXPIRED', 'Запрос на подключение истёк. Начните подключение в клиенте заново.');
       const target = new URL(r.redirect_uri);
       if (r.state) target.searchParams.set('state', r.state);
+      target.searchParams.set('iss', this.origin); // RFC 9207: клиент убеждается, что ответ пришёл от этого сервера
       if (!approve) { target.searchParams.set('error', 'access_denied'); return { redirect: target.href }; }
       const grant = randomUUID(), code = secret();
       await tx.query('insert into oauth_grants(id, client_id, user_id) values ($1,$2,$3)', [grant, r.client_id, userId]);

@@ -45,7 +45,6 @@ export function filterSql(f: Filters, params: unknown[]) {
 const matches = (f: Filters, id: string, type: string, s: Snapshot | null) => !!s && (!f.types || f.types.includes(type)) && (!f.ids || f.ids.includes(id))
   && (!f.assigneeId || s.fields.assigneeId === f.assigneeId) && (!f.status || f.status.includes(String(s.fields.status)));
 
-type SyncCursor = { p: string; m: string; f: string; s: number; t: number };
 const SORTS: Record<string, { key: string; dir: 'asc' | 'desc' }> = {
   updated: { key: `to_char(o.updated_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US')`, dir: 'desc' },
   created: { key: `to_char(o.created_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US')`, dir: 'desc' },
@@ -101,7 +100,7 @@ export class Graph {
       filters = { types: v.definition.types, ...filters }; sort ??= v.definition.sort as QueryRequest['sort'];
     }
     sort ??= 'updated';
-    const scope = digest([filters, sort]);
+    const scope = digest([filters, sort]).slice(0, 12);
     const after = q.cursor ? decode<{ k: string; id: string; h: string; c: string }>(q.cursor) : null;
     if (after && (after.h !== scope || !isUuid(String(after.id)))) throw invalid('Курсор относится к другой выборке. Начните список сначала.', 'cursor');
     // Граница снимка берётся до чтения первой страницы, поэтому дельта не пропустит ни одной правки.
@@ -356,21 +355,26 @@ export class Graph {
   }
 
   // ---------- Дельта и история ----------
-  #cursor(projectId: string, me: Member, filters: Filters, seq: number) { return encode({ p: projectId, m: me.memberId, f: digest(filters), s: seq, t: Date.now() } satisfies SyncCursor); }
+  /** Около 30 знаков: модель переписывает курсор посимвольно и в длинном ошибается. Хеш ловит опечатку и чужой проект, участника или фильтр. */
+  #cursor(projectId: string, me: Member, filters: Filters, seq: number, at = Date.now()) {
+    const head = `${seq}.${at.toString(36)}`;
+    return `${head}.${digest([projectId, me.memberId, filters, head]).slice(0, 12)}`;
+  }
 
   async sync(ctx: Ctx, projectId: string, cursor: string, filters: Filters = {}, limit = LIMITS.list) {
     const me = await requireMember(this.db, ctx, projectId);
     if (filters.relatedTo) throw invalid('Для sync доступны фильтры types, ids, assigneeId и status.', 'filters.relatedTo');
-    const c = decode<SyncCursor>(cursor);
-    if (c.p !== projectId || c.m !== me.memberId || !Number.isSafeInteger(c.s) || !Number.isFinite(c.t)) throw invalid('Курсор относится к другому проекту или участнику.', 'cursor');
-    if (c.f !== digest(filters)) throw invalid('Фильтр изменился. Сделайте новую выборку query list и возьмите из неё syncCursor.', 'filters');
+    const expired = () => new Fault(410, 'CURSOR_EXPIRED', 'Курсор устарел. Повторите manifest и начальную выборку query list, затем продолжайте с нового курсора.');
+    if (cursor.startsWith('eyJ')) throw expired(); // прежний длинный формат: вкладка, открытая до обновления, сама перечитает проект
+    const [s, t] = cursor.split('.'), since = Number(s), at = parseInt(t, 36);
+    if (!/^\d{1,10}$/.test(s) || this.#cursor(projectId, me, filters, since, at) !== cursor) throw invalid('Курсор не подходит: он скопирован с ошибкой либо получен для другого проекта или фильтра. Повторите с точной копией последнего курсора и тем же фильтром. Если его нет, сделайте новую выборку query list и возьмите из неё syncCursor.', 'cursor');
     const [{ seq: head }] = await this.db.query<{ seq: number }>('select seq from projects where id = $1', [projectId]);
-    if (c.t < Date.now() - LIMITS.cursorDays * 86_400_000 || c.s > head) throw new Fault(410, 'CURSOR_EXPIRED', 'Курсор устарел. Повторите manifest и начальную выборку query list, затем продолжайте с нового курсора.');
+    if (at < Date.now() - LIMITS.cursorDays * 86_400_000 || since > head) throw expired();
     const rows = await this.db.query(`select e.*, o.type, o.title, o.created_at as object_created, now_.snapshot as after, prev.snapshot as before from events e
       join objects o on o.id = e.object_id
       left join revisions now_ on now_.object_id = e.object_id and now_.version = e.version
       left join revisions prev on prev.object_id = e.object_id and prev.version = e.version - 1
-      where e.project_id = $1 and e.seq > $2 and e.seq <= $3 order by e.seq limit $4`, [projectId, c.s, head, limit + 1]);
+      where e.project_id = $1 and e.seq > $2 and e.seq <= $3 order by e.seq limit $4`, [projectId, since, head, limit + 1]);
     const page = rows.slice(0, limit), hasMore = rows.length > limit;
     const changes = page.flatMap(e => {
       const was = matches(filters, e.object_id, e.type, e.kind === 'created' ? null : e.before), is = matches(filters, e.object_id, e.type, e.kind === 'deleted' ? null : e.after);

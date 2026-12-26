@@ -32,8 +32,10 @@ export async function createRuntime(config = readConfig(), log?: (e: Record<stri
     await writeFile(file, randomBytes(32).toString('base64url'), { flag: 'wx', mode: 0o600 }).catch(e => { if (e.code !== 'EEXIST') throw e; });
     secret = await readFile(file, 'utf8');
   }
-  const embedder = config.embeddings === 'off' ? null : await localEmbedder(config.modelsDir).catch(e => { console.error(`Поиск по смыслу выключен: ${(e as Error).message}`); return null; });
+  // Причина видна в /ready: на стенде без доступа к журналам иначе не понять, почему ищет только по словам.
+  let searchOff = config.embeddings === 'off' ? 'EMBEDDINGS=off' : undefined;
+  const embedder = searchOff ? null : await localEmbedder(config.modelsDir).catch(e => { console.error(`Поиск по смыслу выключен: ${(e as Error).message}`); searchOff = 'модель не загрузилась'; return null; });
   const db = await openDatabase({ url: config.databaseUrl, dataDir: config.dataDir });
-  const app = await createApp({ db, publicUrl: config.publicUrl, secret, filesDir: config.filesDir, embedder, log, proxied: config.mode === 'production', socialSignIn: config.socialSignIn });
+  const app = await createApp({ db, publicUrl: config.publicUrl, secret, filesDir: config.filesDir, embedder, searchOff, log, proxied: config.mode === 'production', socialSignIn: config.socialSignIn });
   return { app, db, config, close: async () => { await app.files.stop(); await db.close(); } };
 }

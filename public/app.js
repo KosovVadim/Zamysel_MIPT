@@ -731,6 +731,7 @@ async function showSettings(body) {
           ),
         ),
       );
+    const site = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
     body.replaceChildren(
       h(
         'div',
@@ -748,6 +749,9 @@ async function showSettings(body) {
           command('Адрес сервера', mcpUrl),
           command('Claude Code', `claude mcp add --transport http zamysel ${mcpUrl}`),
           command('Codex', `codex mcp add zamysel --url ${mcpUrl}`),
+          h('p', {}, 'Claude в браузере: ', site('https://claude.ai/customize/connectors', 'Коннекторы'), ' → Add custom connector → вставьте адрес сервера.'),
+          h('p', {}, 'ChatGPT: ', site('https://chatgpt.com/plugins', 'Плагины'), ' → плюс → Add custom MCP server → вставьте адрес, вход OAuth. В новом чате выберите подключение через @.'),
+          h('p', {}, 'Пригласили в проект? Пришлите ссылку-приглашение своему ассистенту: он покажет, кто зовёт, и вступит с вашего согласия.'),
         ),
         h(
           'section',

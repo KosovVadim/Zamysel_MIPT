@@ -29,7 +29,8 @@ test('A01: повторное наполнение без дублей, сбро
     const real = { userId: (await app.access.createUser({ login: 'real', name: 'Настоящий', password: 'длинный-пароль' })).id, channel: 'web' as const }, mine = await app.createProject(real, { name: 'Рабочий', requestId: '1' });
     assert.equal(await resetDemo(app), 2);
     assert.deepEqual((await app.access.listProjects(real.userId)).items.map(p => p.id), [mine.id]);
-    const fresh = await seedDemo(app, dir); assert.notEqual((await app.graph.list(fresh.ctx.anna, { mode: 'list', projectId: fresh.projectId, view: 'tasks' })).items[0].title, 'Переименовано');
+    const fresh = await seedDemo(app, dir); assert.equal(fresh.ctx.anna.userId, first.ctx.anna.userId, 'подключённый ассистент не отваливается после сброса');
+    assert.notEqual((await app.graph.list(fresh.ctx.anna, { mode: 'list', projectId: fresh.projectId, view: 'tasks' })).items[0].title, 'Переименовано');
     await app.files.stop();
   } finally { await db.close(); await drop(); await rm(dir, { recursive: true, force: true }); }
 });
