@@ -812,11 +812,10 @@ button:active:not(:disabled) {
 @media(min-width:960px){
  .hub,.room {background:#f9f9f9;--side:clamp(184px,14.55vw,300px);--edgePC:clamp(16px,1.78vw,40px);--work:min(54vw,1020px)}
  .rail,.globalFind {position:absolute;top:var(--edgePC);font-size:clamp(13px,.85vw,17px)}
- .rail {left:var(--edgePC);width:var(--side);bottom:var(--edgePC);display:flex;flex-direction:column;gap:12px}
+ .rail {left:var(--edgePC);width:var(--side);bottom:var(--edgePC);display:flex;flex-direction:column;gap:clamp(9px,.77vw,16px);--pad:clamp(7px,.51vw,11px);--radius:clamp(17px,1.28vw,27px)}
  .rail nav,.utilities,.rail>button,.globalFind {background:white;border-radius:22px;flex-shrink:0}
- .rail nav,.utilities {padding:10px 7px}
- .rail nav {overflow:auto;flex-shrink:1;scrollbar-width:thin}
- .rail nav:empty {display:none}
+ .rail .utilities {padding:calc(var(--pad) * 1.5) var(--pad);border-radius:var(--radius)}
+ .rail nav {overflow:auto;flex:1 1 0;min-height:0;scrollbar-width:thin;margin-top:calc(-1 * clamp(9px,.77vw,16px));padding:0 var(--pad) var(--pad);border-radius:0 0 var(--radius) var(--radius)}
  .utilities {margin-top:auto}
  .rail button,.globalFind {display:flex;align-items:center;gap:10px;color:#77797d;border-radius:99px;width:100%;height:clamp(40px,2.6vw,58px);padding:0 14px;text-align:left}
  .rail button span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -824,7 +823,7 @@ button:active:not(:disabled) {
  .rail .flag:after{content:'';position:absolute;right:-1px;top:-2px;background:#ff4d4d;width:7px;height:7px;border-radius:50%}
  .rail button svg,.globalFind svg {width:19px;height:19px;flex:none}
  .rail nav svg {width:22px;height:22px}
- .rail>button {color:#17181b;padding-left:21px;border:1px solid #eee}
+
  .rail button[aria-current],.rail button:hover,.sheet .row:hover,.list .row:hover {background:#f6f6f6;color:#111}
  .globalFind {left:50%;translate:-50% 0;width:clamp(340px,25.5vw,550px);padding:0 19px;color:#999ba0;font-size:clamp(14px,.95vw,18px)}
  kbd{margin-left:auto;font:inherit;color:#98999c;white-space:nowrap}
@@ -865,11 +864,21 @@ button:active:not(:disabled) {
  .sheet:not(.menu){inset:0;transform:none;border:0;border-radius:30px}
  .sheet:not(.menu,.compact,.popover){width:min(600px,80vw)}
  .rail button,.globalFind {border:0;background:#fff;cursor:pointer}
- .rail>button {border:1px solid #eee}
+ .rail>button {
+  order:-1;justify-content:center;position:relative;isolation:isolate;color:#17181b;
+  padding:0;width:calc(100% - 2 * var(--pad));margin:calc(2.5 * var(--pad)) var(--pad);
+  border:clamp(1.5px,.127vw,2.7px) solid #f1f1f1
+ }
+ .rail {isolation:isolate}
+ .rail::before {content:'';position:absolute;inset:0 0 auto;height:calc(5 * var(--pad) + clamp(40px,2.6vw,58px) + 1px);z-index:-1;background:white;border-radius:var(--radius) var(--radius) 0 0}
+ .rail button {color:#999;text-align:left;gap:clamp(9px,.71vw,15px);font-size:clamp(13px,.78vw,16px)}
+ .rail>button {color:#17181b}
+ .rail nav button,.rail .utilities button {padding-inline:calc(1.9 * var(--pad))}
+ .rail nav button svg {width:clamp(20px,1.43vw,30px);height:auto;aspect-ratio:1}
  .rail button:hover,.globalFind:hover {background:#f1f1f1}
  .rail nav button[aria-current]{background:#f7f7f7}
  .rail button svg.art,.globalFind svg.art {width:20px;height:20px}
- .rail .utilities button{padding-left:14px}
+
  .sheet input:focus-visible,.sheet textarea:focus-visible{outline:2px solid #aaa;outline-offset:0}
  .sheet .desktopQuery input:focus-visible{outline:none}
  .sheet .desktopQuery input{background:transparent}
