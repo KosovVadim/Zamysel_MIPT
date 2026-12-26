@@ -363,10 +363,16 @@ function settings() {
 }
 const desktop = matchMedia('(min-width: 960px)');
 function desktopFrame(el,id) {
-  const jump = async target => {
-    if (target === id) return;
-    if (id) await back();
-    if (target) openProject(target);
+  const jump = target => {
+    if (target === id || top()?.el !== el) return;
+    if (!id) return openProject(target);
+    // Replace the room in the same history slot without exposing the hub.
+    const pos = projectsList.scrollTop;
+    const previous = stack.pop();
+    history.replaceState({ depth: previous.depth }, '', '#/p/' + target);
+    previous.switching = true;
+    drop(previous);
+    openProject(target, previous.depth, false, pos);
   };
   const button = (label, glyph, action) => h('button',{onclick:action,title:label},art(glyph),label);
   const projectsList = h('nav',{class:'projectList','aria-label':'Проекты'});
@@ -728,7 +734,7 @@ async function showSettings(body) {
       h(
         'div',
         { class: 'settings' },
-        h('section', {}, h('h2', {}, 'Аккаунт'), h('div', {}, h('strong', {}, user.name), h('p', {}, user.login))),
+        h('section', {}, h('h2', {}, 'Аккаунт'), h('div', {}, h('strong', {}, user.name), h('p', {}, isGuest(user) ? 'Гостевой доступ действует в этом браузере до завершения сессии.' : user.login))),
         h(
           'section',
           {},
@@ -820,11 +826,12 @@ async function showSettings(body) {
               class: 'btn',
               onclick: (e) =>
                 busy(e.currentTarget, async () => {
+                  if (isGuest(user) && !confirm('После выхода вернуться в этот гостевой профиль не получится. Выйти?')) return;
                   await api('POST', '/auth/logout');
                   sessionStorage.clear();
                   localStorage.clear();
                   me = null;
-                  location.replace('/');
+                  location.replace('/?login=1');
                 }),
             },
             'Выйти',
@@ -1037,7 +1044,8 @@ function dock(main, p) {
   );
   return bar;
 }
-function openProject(id, depth, onboard = false) {
+function openProject(id, depth, onboard = false, railPosition = null) {
+  const switching = railPosition !== null;
   const p = project(id);
   let body = h("div");
   const scroll = h("main", { class: "scroll middle" }, body);
@@ -1160,13 +1168,14 @@ function openProject(id, depth, onboard = false) {
         h('button', { 'aria-label': t.title, 'aria-current': t.id === v.id && 'page', onclick: () => choose(t) }, art(t.id)),
       ),
     );
+    const animateTab = !switching || !!view;
     view = v;
     localStorage.setItem('view:' + id, v.id);
     state = [];
     scroll.scrollTop = 0;
     body = h("div");
     scroll.replaceChildren(body);
-    fly(body, [
+    if (animateTab) fly(body, [
       { opacity: 0, transform: 'translateY(10px)' },
       { opacity: 1, transform: 'none' },
     ]);
@@ -1303,13 +1312,18 @@ function openProject(id, depth, onboard = false) {
     },
     onClose: () => {
       p.fleet?.cancel();
-      refreshHome();
+      if (!layer.switching) refreshHome();
       document.title = 'Физтех.Замысел';
     },
   };
   if (depth) mount(layer, depth);
   else open(layer, `#/p/${id}`);
-  if (onboard) {
+  if (switching) {
+    el.querySelector('.projectList').scrollTop = railPosition;
+    for (const part of el.querySelectorAll(':scope > .dock, :scope > .middle, .cap h1, .cap .orb:last-child svg')) {
+      part.style.animation = 'none';
+    }
+  } else if (onboard) {
     el.classList.add('onboarding');
     menu.replaceChildren(art('settings'));
     inviteSheet(p);
@@ -2335,6 +2349,21 @@ function credentials(token, done, signup = false) {
   show();
   return box;
 }
+// Demo only. Invitations keep their guest path when the public demo ends.
+const demoGuestAccess = true;
+const isGuest = user => /^guest-[a-f0-9]{32}$/.test(user?.login);
+async function guestSession(token) {
+  const start = async () => {
+    const current = await whoami();
+    if (current) return current;
+    const id = newId();
+    const account = { name: 'Гость ' + id.slice(0, 4).toUpperCase(), login: 'guest-' + id, password: newId() + newId() };
+    // Only the existing HttpOnly session cookie persists.
+    const { user } = await api('POST', token ? '/auth/register' : '/auth/signup', token ? { ...account, token } : account);
+    return user;
+  };
+  return navigator.locks ? navigator.locks.request('zamysel-guest', start) : start();
+}
 async function inviteGate(token) {
   gate('Приглашение', skeleton(2));
   const leave = () => {
@@ -2343,31 +2372,25 @@ async function inviteGate(token) {
   };
   try {
     const i = await api('POST', '/invites/preview', { token }),
-      user = await whoami();
+      user = await guestSession(token);
     const accept = async () => {
       const r = await api('POST', '/invites/accept', { token });
       sessionStorage.removeItem('invite');
       history.replaceState(null, '', `#/p/${r.projectId}`);
       await boot();
     };
+    if (isGuest(user)) return await accept();
     gate(
       `Проект «${i.projectName}»`,
       h('p', {}, `Вас приглашает ${i.invitedBy}. Ссылка действует до ${moment(i.expiresAt)}.`),
-      user
-        ? h(
-            'div',
-            { class: 'form' },
-            h('p', {}, `Вы вошли как ${user.name}.`),
-            h(
-              'button',
-              { type: 'button', class: 'btn main wide', onclick: (e) => busy(e.currentTarget, accept) },
-              'Вступить в проект',
-            ),
-            h('button', { type: 'button', class: 'btn quiet', onclick: leave }, 'Не сейчас'),
-          )
-        : credentials(token, accept),
+      h('div', { class: 'form' },
+        h('p', {}, `Вы вошли как ${user.name}.`),
+        h('button', { type: 'button', class: 'btn main wide', onclick: (e) => busy(e.currentTarget, accept) }, 'Вступить в проект'),
+        h('button', { type: 'button', class: 'btn quiet', onclick: leave }, 'Не сейчас'),
+      ),
     );
   } catch (e) {
+    if (e.code !== 'NETWORK') sessionStorage.removeItem('invite');
     gate(
       'Приглашение не открылось',
       h('p', {}, e.message),
@@ -2453,9 +2476,11 @@ async function boot() {
   if (consent) return consentGate(consent);
   if (sessionStorage.getItem('invite')) return inviteGate(sessionStorage.getItem('invite'));
   try {
-    me = await whoami();
+    const params = new URLSearchParams(location.search);
+    const direct = demoGuestAccess && !params.has('login') && !params.has('signin_error');
+    me = direct ? await guestSession() : await whoami();
   } catch (e) {
-    return gate('Нет связи', h('p', {}, e.message), h('button', { type: 'button', class: 'btn', onclick: boot }, 'Повторить'));
+    return gate('Не удалось открыть «Замысел»', h('p', {}, e.message), h('button', { type: 'button', class: 'btn', onclick: boot }, 'Повторить'));
   }
   if (!me)
     return gate(

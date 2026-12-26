@@ -16,6 +16,15 @@
 <div id="error" role="alert"></div>
 <div class="intro"><div><small id="name">Медиатека</small><h1>Чат с Инфоботом</h1></div>
 <select aria-label="История вопросов" id="history"></select></div>
+<div class="library">
+  <button id="addNote" type="button" disabled>＋ Добавить материал</button>
+  <select id="focusNote" aria-label="Материал для вопроса"><option value="">Весь проект</option></select>
+</div>
+<div id="ingest" hidden>
+  <div class="line"><strong id="noteName"></strong><small id="phase" role="status" aria-label="Индексация"></small></div>
+  <progress id="progress" aria-label="Сохранено фрагментов"></progress>
+  <div class="line"><small id="metrics"></small><button id="askNote" type="button">Спросить по материалу ↓</button></div>
+</div>
 <nav aria-label="Путь задачи" id="flow"></nav>
 <section>
 <article>
@@ -34,6 +43,17 @@
 <small id="models"></small>
 </article>
 </section>
+<dialog id="newNote" aria-labelledby="addHeading">
+  <form id="noteForm">
+    <div class="line"><h2 id="addHeading">Новый материал</h2><button id="cancelNote" type="button" aria-label="Закрыть форму">×</button></div>
+    <p>Заметка будет видна всем участникам проекта и гостям по ссылке.</p>
+    <label>Название<input id="noteTitle" required maxlength="120" placeholder="Например, Правила выдачи камер"></label>
+    <label>Текст материала<textarea id="noteBody" required rows="7" maxlength="4000" placeholder="Вставьте текст, по которому хотите задать вопрос…"></textarea></label>
+    <small id="length">0 / 4000</small>
+    <p id="noteError" role="alert"></p>
+    <button id="saveNote" type="submit">Сохранить и проиндексировать</button>
+  </form>
+</dialog>
 <dialog id="overview">
 <div class="line"><h2 id="overviewTitle">Проект</h2><button id="close" aria-label="Закрыть">×</button></div>
 <p id="description"></p><h2>Нода</h2><p id="node"></p>

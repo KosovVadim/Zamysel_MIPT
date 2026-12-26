@@ -204,13 +204,11 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         meta.op = 'infobot';
         sameOrigin(request);
         rate('bot-read:'+meta.ip, 150, 60);
-        const body = await json(request, 3000);
-        if (!body || typeof body !== 'object' || Array.isArray(body) ||
-          (body.question !== undefined && (typeof body.question !== 'string' || typeof body.requestId !== 'string')))
-          throw new Fault(422, 'VALIDATION', 'Проверьте вопрос.');
-        if (body.question !== undefined) {
+        const body = await json(request, 30000);
+        if (body?.question !== undefined || body?.material !== undefined) {
           rate('bot-ask:'+meta.ip, 6, 60);
           rate('bot-queue', 30, 600);
+          if (body.material !== undefined) rate('bot-material', 10, 600);
         }
         const data = await chat(o.db, graph, request.headers.get('X-Chat-Key') ?? '', () => access.sessionUser(cookie(request)), body, meta.traceId);
         response = Response.json(data, { headers: { ...SECURITY, 'Cache-Control':'no-store' } });

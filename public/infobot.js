@@ -2,7 +2,7 @@ import { h } from '/ui.js'
 
 const el=id=>document.getElementById(id)
 const key=location.hash.slice(1)
-const form=document.querySelector('form')
+const form=document.querySelector('article form')
 const field=form.querySelector('textarea')
 const submit=form.querySelector('button')
 const history=el('history')
@@ -10,6 +10,7 @@ let data, timer, sending=false, selected, retry
 const statuses={todo:'В очереди',doing:'В работе',blocked:'Остановлено',done:'Готово'}
 const date=value=>new Date(value).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
 function draw(){
+  el('full').href='/#/p/'+data.projectId
   const task=data.tasks.find(t=>t.id===selected)||data.tasks[0]
   if(!task){
     el('answer').textContent='Задайте первый вопрос по проекту.'
@@ -63,41 +64,129 @@ el('project').onclick=async e=>{
       draw()
       el('overview').close()
     }},statuses[t.status]+' · '+t.title)))
-    el('materials').replaceChildren(...info.docs.map(d=>h('details',{},h('summary',{},d.title+' · v'+d.version),h('p',{},d.body))))
+    el('materials').replaceChildren(...info.docs.map(d=>h('details',{},h('summary',{},d.title+' · v'+d.version),h('p',{},d.body),
+      data.indexes.some(j=>j.materialId===d.id)&&h('button',{onclick:()=>{
+        el('overview').close()
+        focusNote.value=d.id
+        focusNote.onchange()
+      }},'Спросить по материалу'))))
     el('overview').showModal()
   }catch(e){el('error').textContent=e.message}
 }
+const noteForm=el('noteForm')
+const focusNote=el('focusNote')
+let retryNote, watched, ready=false,revision=0
+const running=t=>['todo','doing'].includes(t.status)
+function indexing(){
+  const job=data.indexes.find(t=>t.materialId===focusNote.value)
+  el('ingest').hidden=!job
+  ready=!job
+  if(job){
+    let info={}
+    try{info=JSON.parse(job.result)||{}}catch{}
+    ready=job.status==='done'&&info.source===job.materialId&&info.version===job.version&&info.total>0&&info.completed===info.total
+    el('noteName').textContent=job.title
+    el('phase').dataset.state=job.status
+    el('phase').textContent=ready?'В индексе Nano':job.status==='todo'?'В очереди Nano':
+      job.status==='doing'?'Индексируется на Nano':job.status==='blocked'?'Индексация остановлена':'Версия изменилась'
+    el('progress').hidden=!running(job)
+    if(info.total){
+      el('progress').max=info.total
+      el('progress').value=info.completed
+    }else el('progress').removeAttribute('value')
+    el('metrics').textContent=ready?
+      'Версия '+info.version+' · Фрагментов: '+info.completed+' · '+info.engine+' · '+info.dimensions+' измерения · '+info.storage:
+      job.status==='blocked'?'Материал сохранён. Проверьте ноду в проекте.':
+      job.status==='todo'?'Заметка сохранена в проекте. Жду подключения ноды.':
+      job.status==='doing'?(info.total?'Записано в SQLite: '+info.completed+' из '+info.total+' фрагментов':'Nano строит векторы с помощью E5…'):
+      'Для актуальной версии выберите поиск по всему проекту.'
+    el('askNote').hidden=!ready
+  }
+  field.placeholder=job?'Спросите по материалу «'+job.title+'»…':'Спросите о материалах проекта…'
+  el('examples').hidden=!!job
+  submit.disabled=sending||!ready
+}
+function refresh(){
+  clearTimeout(timer)
+  const pending=data?.indexes.some(running)||data?.tasks.some(running)
+  timer=setTimeout(()=>{if(!document.hidden&&!sending)load()},pending?1400:25000)
+}
 async function load(body={}){
   clearTimeout(timer)
+  const generation=++revision
   try{
     const result=await request(body)
+    if(generation!==revision)return false
     data=result
     el('error').textContent=''
     el('name').textContent=data.name
     if(body.question){
-      selected=data.tasks.find(t=>t.title===body.question)?.id
+      selected=data.submitted
       field.value=''
       retry=null
     }
+    const index=data.indexes.find(t=>t.id===data.submitted)
+    const previous=index?.materialId||focusNote.value||watched
+    if(!data.tasks.some(t=>t.id===selected))selected=data.tasks[0]?.id
     history.replaceChildren(...data.tasks.map(t=>new Option(statuses[t.status]+' · '+t.title,t.id)))
+    focusNote.replaceChildren(new Option('Весь проект',''),...data.indexes.map(t=>new Option(t.title,t.materialId)))
+    if(previous&&data.indexes.some(t=>t.materialId===previous))focusNote.value=previous
+    watched=focusNote.value
     draw()
-  }catch(e){el('error').textContent=e.message}
-  finally{
-    submit.disabled=!data
-    const pending=data?.tasks.some(t=>['todo','doing'].includes(t.status))
-    timer=setTimeout(()=>{if(!document.hidden&&!sending)load()},pending?3000:30000)
+    indexing()
+    el('addNote').disabled=false
+    return true
+  }catch(e){
+    el(body.material?'noteError':'error').textContent=e.message
+    return false
+  }finally{if(generation===revision)refresh()}
+}
+focusNote.onchange=()=>{
+  watched=focusNote.value
+  indexing()
+  if(ready)field.focus()
+}
+el('askNote').onclick=()=>field.focus()
+el('addNote').onclick=()=>{
+  el('noteError').textContent=''
+  el('newNote').showModal()
+  el('noteTitle').focus()
+}
+el('cancelNote').onclick=()=>el('newNote').close()
+el('noteBody').oninput=()=>{el('length').textContent=el('noteBody').value.length+' / 4000'}
+noteForm.onsubmit=async e=>{
+  e.preventDefault()
+  if(sending)return
+  const title=el('noteTitle').value.trim(),body=el('noteBody').value.trim()
+  if(!title||!body){el('noteError').textContent='Введите название и текст.';return}
+  if(retryNote?.material.title!==title||retryNote?.material.body!==body)
+    retryNote={material:{title,body},requestId:crypto.randomUUID()}
+  sending=true
+  el('noteError').textContent=''
+  for(const control of noteForm.elements)control.disabled=true
+  if(await load(retryNote)){
+    retryNote=null
+    noteForm.reset()
+    el('noteBody').oninput()
+    el('newNote').close()
+    el('ingest').scrollIntoView({block:'nearest'})
   }
+  sending=false
+  for(const control of noteForm.elements)control.disabled=false
+  if(data)indexing()
 }
 history.onchange=()=>{selected=history.value;draw()}
 form.onsubmit=async e=>{
   e.preventDefault()
   const question=field.value.trim()
-  if(!question||sending)return
+  if(!question||sending||!ready)return
   sending=true
   submit.disabled=field.disabled=true
-  if(retry?.question!==question)retry={question,requestId:crypto.randomUUID()}
+  const materialId=focusNote.value||undefined
+  if(retry?.question!==question||retry.materialId!==materialId)retry={question,materialId,requestId:crypto.randomUUID()}
   await load(retry)
   sending=field.disabled=false
+  if(data)indexing()
 }
 field.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit()}}
 for(const q of ['Кто проверяет монтаж?','Кто и когда делает резервную копию?','Сколько места нужно для 18 лекций?','Как оформить афишу?']){

@@ -41,7 +41,7 @@ async function phone(w: World, who: keyof typeof PEOPLE | null, width = 360, hei
   page.setDefaultTimeout(8000);
   if (!pointer) page.click = async selector => { const target = page.locator(selector).first(); await target.waitFor(); await target.evaluate(e => (e as HTMLElement).click()); };
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
-  if (who) { await page.goto('/'); await page.fill('[name=login]', PEOPLE[who].login); await page.fill('[name=password]', w.passwords[PEOPLE[who].login]); await page.click('button:has-text("Войти")'); await page.waitForSelector(width >= 960 ? '.rail button' : '.tile'); }
+  if (who) { await page.goto('/?login=1'); await page.fill('[name=login]', PEOPLE[who].login); await page.fill('[name=password]', w.passwords[PEOPLE[who].login]); await page.click('button:has-text("Войти")'); await page.waitForSelector(width >= 960 ? '.hub .projectList button' : '.tile'); }
   return { page, errors, context };
 }
 const openProject = async (page:Page,name='ОСП МФТИ')=>{ await page.click('.tile:has-text("'+name+'")');await page.waitForSelector('.roster button'); };
@@ -62,14 +62,17 @@ async function sound(page: Page, where: string) {
 }
 
 describe('интерфейс', { concurrency: 4 }, () => {
-  test('регистрация открывается с экрана входа и по прямой ссылке', async () => {
+  test('гостевой запуск и отдельный вход', async () => {
     const w = await world();
     try {
       const { page, context, errors } = await phone(w, null);
       try {
-        await page.goto('/?signup=1');
-        await page.waitForSelector('form[aria-label="Регистрация"] [name=name]');
-        await page.goto('/');
+        const visitor = await phone(w, null);
+        await visitor.page.goto('/');
+        await visitor.page.waitForSelector('.zero');
+        assert.equal(await visitor.page.locator('[name=login]').count(), 0);
+        await visitor.context.close();
+        await page.goto('/?login=1');
         await page.click('button:text-is("Регистрация")');
         await page.fill('[name=name]', 'Новый пользователь');
         await page.fill('[name=login]', 'signup-ui');
@@ -86,9 +89,8 @@ describe('интерфейс', { concurrency: 4 }, () => {
     const w = await world();
     try {
       const { page, errors } = await phone(w, 'anna', 1366, 920);
-      // На широком экране проекты лежат в боковой панели, а меню открывает повторное нажатие.
-      await page.click('.rail button:has-text("ОСП МФТИ")'); await page.waitForSelector('.rail [aria-current]');
-      await page.click('.rail [aria-current]');await page.waitForTimeout(450);await page.click('.popover button:text-is("Ноды")');
+      await page.click('.hub .projectList button:has-text("ОСП МФТИ")');
+      await page.click('.room .projectList button[aria-current]');await page.waitForTimeout(450);await page.click('.popover button:text-is("Ноды")');
       await page.waitForSelector('.machine');
       await page.click('button:text-is("Новая нода")');
       await page.click('.sheet button:has-text("Веб-разработка")');
@@ -161,7 +163,7 @@ describe('интерфейс', { concurrency: 4 }, () => {
     try {
       const { page, errors } = await phone(w, 'anna', width, width === 360 ? 740 : 932);
       await page.waitForSelector('.dock .new');
-      const [a, b] = await page.$$eval('.mosaic > *', els => els.filter(e => e.getBoundingClientRect().width).slice(0, 2).map(e => { const r = e.getBoundingClientRect(); return { y: r.y, ratio: r.width / r.height }; })); assert.equal(a.y, b.y, 'две плитки в ряд'); assert.ok(Math.abs(a.ratio - 525/379) < 0.02, 'пропорции макета');
+      const [a, b] = await page.$$eval('.mosaic > :is(.tile, .addTile)', els => els.slice(0, 2).map(e => { const r = e.getBoundingClientRect(); return { y: r.y, ratio: r.width / r.height }; })); assert.equal(a.y, b.y, 'две плитки в ряд'); assert.ok(Math.abs(a.ratio - 525/379) < 0.02, 'пропорции макета');
       await sound(page, 'проекты');
       await page.click('[aria-label="Настройки"]');await page.waitForSelector('.settings');await sound(page,'настройки');await back(page);
 
@@ -266,8 +268,7 @@ describe('интерфейс', { concurrency: 4 }, () => {
     const w = await world();
     try {
       const anna = await phone(w, 'anna'); await openProject(anna.page); await anna.page.click('[aria-label="Пригласить участника"]'); await anna.page.waitForSelector('.compact button.action:enabled'); const url = await anna.page.inputValue('[aria-label="Ссылка-приглашение"]'); await sound(anna.page, 'приглашение');
-      const guest = await phone(w, null); await guest.page.goto(url); await guest.page.waitForSelector('[name=name]'); assert.ok(!guest.page.url().includes('invite'), 'секрет убран из адреса'); await sound(guest.page, 'регистрация');
-      const password = randomUUID(); await guest.page.fill('[name=name]', 'Олег Новиков'); await guest.page.fill('[name=login]', 'oleg.test'); await guest.page.fill('[name=password]', password); await guest.page.click('button:has-text("Создать учётную запись")');
+      const guest = await phone(w, null); await guest.page.goto(url); await guest.page.waitForSelector('.roster'); assert.ok(!guest.page.url().includes('invite'), 'секрет убран из адреса'); await sound(guest.page, 'гостевой вход');
       await guest.page.waitForSelector('.roster li:nth-child(3) button'); assert.equal(await guest.page.$('[aria-label="Пригласить участника"]'), null);
       await back(anna.page);await anna.page.click('[aria-label="Меню проекта"]');await anna.page.waitForTimeout(450);await anna.page.click('.popover button:has-text("Отозвать")');await anna.page.click('.sheet .danger');await anna.page.waitForSelector('.sheet',{state:'detached'});
       await view(guest.page,'Вики');      const late = await phone(w, null); await late.page.goto(url); await late.page.waitForSelector('h1:has-text("Приглашение не открылось")');
@@ -278,7 +279,7 @@ describe('интерфейс', { concurrency: 4 }, () => {
       const { client_id } = await (await fetch(`${w.origin}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Ассистент', redirect_uris: ['http://127.0.0.1:43119/cb'] }) })).json();
       await guest.page.route('http://127.0.0.1:43119/**', r => r.fulfill({ body: 'ok' }));
       await guest.page.goto(`/oauth/authorize?${new URLSearchParams({ client_id, redirect_uri: 'http://127.0.0.1:43119/cb', response_type: 'code', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256', state: 'st' })}`);
-      await guest.page.waitForSelector('h1:has-text("Подключить «Ассистент»?")'); assert.match(await guest.page.textContent('.gate') ?? '', /Олег Новиков.*127\.0\.0\.1:43119/s); await guest.page.click('button:text-is("Подключить")'); await guest.page.waitForURL(/127\.0\.0\.1:43119\/cb\?.*code=/);
+      await guest.page.waitForSelector('h1:has-text("Подключить «Ассистент»?")'); assert.match(await guest.page.textContent('.gate') ?? '', /Гость [A-F0-9]{4}.*127\.0\.0\.1:43119/s); await guest.page.click('button:text-is("Подключить")'); await guest.page.waitForURL(/127\.0\.0\.1:43119\/cb\?.*code=/);
       assert.deepEqual([...anna.errors, ...guest.errors], []);
     } finally { await w.stop(); }
   });
