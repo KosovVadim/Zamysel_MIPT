@@ -2059,6 +2059,7 @@ async function edit(p, type, o, def, initial = {}) {
     if (e.code !== 'GONE') toast(e.message);
     return;
   }
+  const quick = desktop.matches && !o;
   const key = `draft:${p.id}:${o?.id ?? type}`,
     saved = JSON.parse(sessionStorage.getItem(key) ?? 'null'),
     draft = saved && Object.keys(saved.values).length ? saved : null,
@@ -2136,7 +2137,7 @@ async function edit(p, type, o, def, initial = {}) {
   const form = h(
     'form',
     {
-      class: 'form column',
+      class: quick ? 'form' : 'form column',
       oninput: () => sessionStorage.setItem(key, JSON.stringify({ version, values: changed() })),
       onsubmit: (e) => {
         e.preventDefault();
@@ -2194,7 +2195,7 @@ async function edit(p, type, o, def, initial = {}) {
     sessionStorage.removeItem(key);
     await back();
     toast('Сохранено');
-    if (!o) openObject(p, r.objectId);
+    if (!o && !quick) openObject(p, r.objectId);
     pull(p);
   }
   function failed(e) {
@@ -2231,6 +2232,32 @@ async function edit(p, type, o, def, initial = {}) {
     }
     error.textContent = 'Ваш текст на месте. Сравните спорные поля и сохраните ещё раз: останется то, что в форме.';
     form.querySelector('.dispute:not([hidden])')?.scrollIntoView({ block: 'center' });
+  }
+  if (quick) {
+    const main = type === 'task' ? 'description' : 'body';
+    const extra = h('details', {}, h('summary', { style: 'cursor:pointer;color:#626267' }, 'Подробнее'));
+    const group = h('div', { class: 'form', style: 'margin-top:12px' });
+    extra.append(group);
+    for (const [k, c] of Object.entries(controls)) {
+      const row = c.closest('.field');
+      if (k === 'title' || k === main) {
+        c.placeholder = k === 'title' ? 'Название' : fields[k].label;
+        c.setAttribute('aria-label', fields[k].label);
+        c.style.cssText = 'background:#f6f6f6;border:0;border-radius:20px;padding:12px 18px';
+        if (k === main) c.style.minHeight = '96px';
+        row.replaceChildren(c, disputes[k]);
+      } else if (!fields[k].required || c.value) {
+        group.append(row);
+        if (draft && k in draft.values) extra.open = true;
+      }
+    }
+    if (group.childElementCount) form.insertBefore(extra, error);
+    form.addEventListener('invalid', e => {
+      if (extra.contains(e.target)) extra.open = true;
+    }, true);
+    submit.textContent = type === 'task' ? 'Создать задачу' : type === 'note' ? 'Создать заметку' : 'Создать';
+    sheet(type === 'task' ? 'Новая задача' : type === 'note' ? 'Новая заметка' : def.label, form, { project: p, first: controls.title });
+    return;
   }
   open({
     el: screen(

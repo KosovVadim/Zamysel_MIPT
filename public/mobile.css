@@ -814,7 +814,7 @@ button:active:not(:disabled) {
  button {transition:background-color var(--quick)}
  .segments:before {transition-duration:120ms}
  .room:not(.onboarding) :is(.dock,.middle), .compact > .body {animation:none}
- .hub,.room {background:#f9f9f9;--side:clamp(184px,14.55vw,300px);--edgePC:clamp(16px,1.78vw,40px);--work:min(54vw,1020px)}
+ .hub,.room {background:#f9f9f9;--side:clamp(184px,14.55vw,300px);--edgePC:clamp(16px,1.78vw,40px);--work:min(54vw,1020px);--axis-shift:clamp(70px,4.5vw,100px)}
  .rail,.globalFind {position:absolute;top:var(--edgePC);font-size:clamp(13px,.85vw,17px)}
  .rail {left:var(--edgePC);width:var(--side);bottom:var(--edgePC);display:flex;flex-direction:column;gap:clamp(9px,.77vw,16px);--pad:clamp(7px,.51vw,11px);--radius:clamp(17px,1.28vw,27px)}
  .rail nav,.utilities,.rail>button,.globalFind {background:white;border-radius:22px;flex-shrink:0}
@@ -829,15 +829,15 @@ button:active:not(:disabled) {
  .rail nav svg {width:22px;height:22px}
 
  .rail button[aria-current],.rail button:hover,.sheet .row:hover,.list .row:hover {background:#f6f6f6;color:#111}
- .globalFind {left:50%;translate:-50% 0;width:clamp(340px,25.5vw,550px);padding:0 19px;color:#999ba0;font-size:clamp(14px,.95vw,18px)}
+ .globalFind {left:calc(50% + var(--axis-shift));translate:-50% 0;width:clamp(340px,25.5vw,550px);padding:0 19px;color:#999ba0;font-size:clamp(14px,.95vw,18px)}
  kbd{margin-left:auto;font:inherit;color:#98999c;white-space:nowrap}
  .hub>.cap,.hub>.dock,.hub .addTile{display:none}
- .hub>.scroll,.room>.middle {position:absolute;inset:max(98px,15vh) 0 max(95px,16.8vh);width:var(--work);margin:auto;padding:clamp(20px,2vw,40px);background:transparent}
+ .hub>.scroll,.room>.middle {position:absolute;inset:max(98px,15vh) 0 max(95px,16.8vh) calc(2 * var(--axis-shift));width:var(--work);margin:auto;padding:clamp(20px,2vw,40px);background:transparent}
  .room>.middle .column {max-width:none;padding:0}
  .room>.cap {position:absolute;top:var(--edgePC);right:var(--edgePC);width:auto;margin:0;padding:0}
  .room>.cap h1{display:none}
  .room>.cap button,.room>.dock>.orb{width:42px;height:42px;min-width:42px}
- .room>.dock{position:absolute;bottom:3.5vh;left:50%;translate:-50%;width:clamp(244px,17vw,360px);margin:0;padding:0}
+ .room>.dock{position:absolute;bottom:3.5vh;left:calc(50% + var(--axis-shift));translate:-50%;width:clamp(244px,17vw,360px);margin:0;padding:0}
  .room>.dock>.orb{position:absolute;left:calc(100% + 12px)}
  .room .segments{width:100%;height:clamp(54px,3.8vw,72px)}
  .room .segments button:hover{color:#555}
