@@ -2235,8 +2235,8 @@ async function edit(p, type, o, def, initial = {}) {
   }
   if (quick) {
     const main = type === 'task' ? 'description' : 'body';
-    const extra = h('details', {}, h('summary', { style: 'cursor:pointer;color:#626267' }, 'Подробнее'));
-    const group = h('div', { class: 'form', style: 'margin-top:12px' });
+    const extra = h('details', { class: 'creation-details' }, h('summary', {}, 'Подробнее'));
+    const group = h('div', { class: 'form' });
     extra.append(group);
     for (const [k, c] of Object.entries(controls)) {
       const row = c.closest('.field');

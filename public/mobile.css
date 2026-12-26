@@ -789,6 +789,8 @@ button:active:not(:disabled) {
 .card .actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:9px;margin-top:16px}
 .card .actions .btn {padding:12px;border:0;font-size:14px;min-height:50px}
 .card section:last-child {padding-top:20px;border-top:1px solid #e6e6e7}
+.creation-details > summary {cursor:pointer;color:#626267}
+.creation-details > .form {margin-top:12px}
 .sheet .settings {gap:26px;padding-top:12px}
 .sheet .settings section {gap:10px;display:flex;flex-direction:column;align-items:stretch}
 .sheet .settings h2 {font-size:18px;font-weight:700}
