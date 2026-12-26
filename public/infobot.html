@@ -7,6 +7,7 @@
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/infobot.css">
+<link rel="stylesheet" href="/knowledge.css">
 <script type="module" src="/infobot.js"></script>
 </head>
 <body>
@@ -18,6 +19,7 @@
 <select aria-label="История вопросов" id="history"></select></div>
 <div class="library">
   <button id="addNote" type="button" disabled>＋ Добавить материал</button>
+  <button id="showGraph" type="button" disabled>Граф знаний</button>
   <select id="focusNote" aria-label="Материал для вопроса"><option value="">Весь проект</option></select>
 </div>
 <div id="ingest" hidden>
@@ -43,6 +45,10 @@
 <small id="models"></small>
 </article>
 </section>
+<dialog id="graph" aria-labelledby="graphTitle">
+  <div class="line"><h2 id="graphTitle">Граф знаний</h2><button id="closeGraph" type="button">Закрыть</button></div>
+  <div id="graphBody"></div>
+</dialog>
 <dialog id="newNote" aria-labelledby="addHeading">
   <form id="noteForm">
     <div class="line"><h2 id="addHeading">Новый материал</h2><button id="cancelNote" type="button" aria-label="Закрыть форму">×</button></div>

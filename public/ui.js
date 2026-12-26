@@ -12,6 +12,7 @@ export function h(tag, props = {}, ...kids) {
 }
 
 const PATHS = {
+  graph: 'M12 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 8v4H6v4M12 12h6v4',
   node: 'M4 3h16v7H4zM4 14h16v7H4zM7 6.5h.2M7 17.5h.2M12 10v4',
   shared_context: 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0M3 6v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
   node_template: 'M4 4h16v16H4zM4 10h16M10 10v10',

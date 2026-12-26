@@ -1,4 +1,5 @@
 import { h } from '/ui.js'
+import { knowledgeGraph, readAnswer } from '/knowledge.js'
 
 const el=id=>document.getElementById(id)
 const key=location.hash.slice(1)
@@ -18,10 +19,7 @@ function draw(){
   }
   selected=task.id
   history.value=selected
-  let report
-  if(task.status==='done'){
-    try{report=JSON.parse(task.result)}catch{report=null}
-  }
+  const report=readAnswer(task)
   const base='/#/p/'+data.projectId
   el('full').href=base
   el('project').textContent='Обзор проекта →'
@@ -50,6 +48,24 @@ async function request(body){
   const result=await response.json()
   if(!response.ok)throw Error(result.error.message)
   return result
+}
+el('closeGraph').onclick=()=>el('graph').close()
+el('showGraph').onclick=async()=>{
+  const body=el('graphBody')
+  body.textContent='Загружаю связи…'
+  el('graph').showModal()
+  try{
+    const info=await request({overview:true})
+    const task=data.tasks.find(t=>t.id===selected)
+    const node={id:data.nodeId,type:'node',title:info.node,links:info.materials}
+    const object=task?{...task,type:'task'}:node
+    const open=key?null:id=>window.open('/#/p/'+data.projectId+'/o/'+id,'_blank','noopener')
+    body.replaceChildren(knowledgeGraph({
+      object,node,open,
+      shared:info.docs.filter(d=>d.type==='shared_context'),
+      report:readAnswer(task)
+    }))
+  }catch(error){body.textContent=error.message}
 }
 el('close').onclick=()=>el('overview').close()
 el('project').onclick=async e=>{
@@ -135,6 +151,7 @@ async function load(body={}){
     draw()
     indexing()
     el('addNote').disabled=false
+    el('showGraph').disabled=false
     return true
   }catch(e){
     el(body.material?'noteError':'error').textContent=e.message

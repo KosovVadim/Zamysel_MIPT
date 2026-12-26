@@ -36,10 +36,11 @@ export async function chat(db: Database, graph: Graph, token: string, session: (
   if (!parsed.success) throw new Fault(422,'VALIDATION','Проверьте вопрос или заполните название и текст материала.');
   const input = parsed.data;
   if ('overview' in input && input.overview) {
-    const docs = await db.query(`select id,title,version, left(fields->>'body',10000) as body from objects
+    const docs = await db.query(`select id,title,type,version, left(fields->>'body',10000) as body from objects
       where project_id=$1 and deleted_at is null and type in ('note','shared_context') order by title limit 100`,[projectId]);
     const profile = await graph.get(ctx, projectId, nodeId);
-    return { name:project.name, description:project.description, node:profile.title, purpose:profile.fields.purpose, docs, tasks:[] };
+    const materials = profile.links.filter(l => l.relation === 'context' && l.type === 'note');
+    return { name:project.name, description:project.description, node:profile.title, purpose:profile.fields.purpose, materials, docs, tasks:[] };
   }
   let submitted: string | undefined;
   if ('requestId' in input) {
@@ -76,6 +77,9 @@ export async function chat(db: Database, graph: Graph, token: string, session: (
      where t.project_id=$1 and t.type='task' and t.deleted_at is null and t.fields->>'description'=$3
      order by t.created_at desc limit 25`, [projectId,nodeId,indexing]);
   const tasks = await db.query(`select t.id,t.title,t.fields->>'status' as status,t.fields->>'result' as result,
+       (select json_agg(json_build_object('toId',d.id,'title',d.title,'type',d.type,'relation',a.relation) order by a.relation desc,d.title)
+        from edges a join objects d on d.id=a.to_id and d.project_id=t.project_id and d.deleted_at is null
+        where a.from_id=t.id and (a.relation='routed_to' or (a.relation='about' and d.type='note'))) as links,
        t.created_at as created,t.updated_at as updated
      from objects t join edges e on e.from_id=t.id and e.relation='routed_to' and e.to_id=$2
      where t.project_id=$1 and t.type='task' and t.deleted_at is null and t.fields->>'description'=$3

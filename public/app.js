@@ -24,6 +24,7 @@ import {
 } from '/ui.js';
 
 import { fleet } from '/nodes.js';
+import { knowledgeGraph, readAnswer } from '/knowledge.js';
 const nodePanel = (p) => (p.fleet ??= fleet(p, { call, mutate, sheet, back, edit, openObject, pull, keyer }));
 const mark = () => h('img', { src: '/mark.svg', alt: '', width: 30, height: 30 });
 
@@ -1097,6 +1098,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     panel.replaceChildren(
       ...[
         id === 'd019e098-cc01-4271-a1c4-4ceea10d86d8' && option('node', 'Чат с Инфоботом', () => location.assign('/infobot.html')),
+        option('graph', 'Граф знаний', () => showGraph(p)),
         option('history', 'История проекта', () => activity(p)),
         owner && option('edit', 'Изменить проект', () => newProject(menu, p)),
         owner && option('copy', 'Пригласить по ссылке', () => inviteSheet(p)),
@@ -1509,6 +1511,56 @@ function activity(p, o) {
 }
 
 // ---------- Карточка: одна для всех типов, поля берутся из схемы ----------
+function showGraph(p, initialId) {
+  const select = h('select', { 'aria-label': 'Объект графа', class: 'knowledge-select' });
+  const content = h('div', {}, skeleton());
+  const layer = sheet('Граф знаний', [select, content], { project: p });
+  layer.box.parentElement.classList.add('knowledge-sheet');
+  const base = '/projects/' + p.id;
+  const get = id => call(p, 'GET', base + '/objects/' + id);
+  let revision = 0;
+  async function draw(id) {
+    const request = ++revision;
+    try {
+      const object = await get(id);
+      const assignment = object.links.find(l => l.relation === 'routed_to');
+      const [definition, node, shared] = await Promise.all([
+        schema(p, object.type),
+        assignment && get(assignment.toId),
+        assignment || object.type === 'node'
+          ? call(p, 'POST', '/query', { projectId: p.id, mode: 'list', filters: { types: ['shared_context'] }, limit: 100 })
+          : null,
+      ]);
+      if (request !== revision) return;
+      if (!Array.from(select.options).some(option => option.value === id)) select.add(new Option(object.title, id));
+      select.value = id;
+      const relationLabels = Object.fromEntries(Object.entries(definition.relations).map(([key, value]) => [key, value.label]));
+      content.replaceChildren(knowledgeGraph({
+        object, node, shared: shared?.items ?? [], relationLabels,
+        report: object.fields.description === 'Инфобот · RAG' && readAnswer(object.fields),
+        open: target => openObject(p, target),
+      }));
+    } catch (error) {
+      if (revision === request) content.replaceChildren(failure(error, () => draw(id)));
+    }
+  }
+  select.onchange = () => draw(select.value);
+  layer.onChanges = () => select.value && draw(select.value);
+  layer.onClose = () => { revision++; };
+  async function start() {
+    try {
+      const { items } = await call(p, 'POST', '/query', { projectId: p.id, mode: 'list', limit: 100 });
+      if (revision) return;
+      select.replaceChildren(...items.map(item => new Option(typeLabel(p, item.type) + ' · ' + item.title, item.id)));
+      if (initialId || items.length) draw(initialId ?? items[0].id);
+      else layer.box.replaceChildren(notice('Создайте первый объект проекта'));
+    } catch (error) {
+      content.replaceChildren(failure(error, start));
+    }
+  }
+  start();
+}
+
 function openObject(p, id, depth) {
   const body = h('article', { class: 'column card' }, skeleton(4)),
     kind = heading('Карточка', 'p'),
@@ -1811,6 +1863,7 @@ function openObject(p, id, depth) {
           'div',
           { class: 'actions' },
           h('button', { type: 'button', class: 'btn', onclick: () => activity(p, o) }, icon('history'), 'История'),
+          h('button', { type: 'button', class: 'btn', onclick: () => showGraph(p, id) }, icon('graph'), 'Граф знаний'),
           !editBtn.hidden &&
             h(
               'button',
