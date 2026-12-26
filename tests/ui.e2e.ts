@@ -110,6 +110,26 @@ describe('интерфейс', { concurrency: 4 }, () => {
       await page.click('.card button:text-is("Граф знаний")');
       await page.waitForSelector('.knowledge-sheet button:has-text("Мария Орлова")');
       await page.waitForSelector('.knowledge-sheet button:has-text("Правила работы ОСП")');
+      const graph = page.locator('.knowledge-sheet');
+      const zoom = graph.locator('output');
+      await page.waitForSelector('.knowledge-sheet output:has-text("%")');
+      const initialScale = await zoom.innerText();
+      await page.click('[aria-label="Приблизить"]');
+      await page.waitForFunction(value => document.querySelector('.knowledge-sheet output')?.textContent !== value, initialScale);
+      await page.click('[aria-label="Вместить граф"]');
+      await page.waitForFunction(value => document.querySelector('.knowledge-sheet output')?.textContent === value, initialScale);
+      const material = graph.locator('button:has-text("Мария Орлова")');
+      if (pointer) {
+        const before = (await material.boundingBox())!;
+        await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(before.x + before.width / 2 + 30, before.y + before.height / 2, { steps: 4 });
+        await page.mouse.up();
+        await page.waitForFunction(x => document.querySelector('.graph-node[aria-label$="Мария Орлова"]')!.getBoundingClientRect().x > x + 20, before.x);
+      }
+      await page.click('.knowledge-sheet button:has-text("Мария Орлова")');
+      await page.waitForSelector('.card h1:text-is("Мария Орлова")');
+      await back(page);
       await back(page);
       await page.click('.card button:text-is("Контекст ноды")');
       await page.waitForSelector('.sheet[aria-label="Контекст ноды"] button:has-text("Правила работы ОСП")');

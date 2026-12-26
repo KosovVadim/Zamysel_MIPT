@@ -4149,6 +4149,143 @@
     }
    }
   },
+  "/projects/{projectId}/graph": {
+   "get": {
+    "summary": "Объекты, связи и ID источников ответов для графа проекта",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "type": {
+              "type": "string"
+             },
+             "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+             },
+             "links": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "relation": {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 60
+                },
+                "toId": {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 64
+                }
+               },
+               "required": [
+                "relation",
+                "toId"
+               ],
+               "additionalProperties": false
+              }
+             },
+             "sources": {
+              "type": "array",
+              "items": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              }
+             }
+            },
+            "required": [
+             "id",
+             "type",
+             "title",
+             "links",
+             "sources"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "items"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{projectId}/objects/{id}": {
    "get": {
     "summary": "Карточка целиком",

@@ -24,7 +24,7 @@ import {
 } from '/ui.js';
 
 import { fleet } from '/nodes.js';
-import { knowledgeGraph, readAnswer } from '/knowledge.js';
+import { evidence, knowledgeGraph, readAnswer } from '/knowledge.js';
 const nodePanel = (p) => (p.fleet ??= fleet(p, { call, mutate, sheet, back, edit, openObject, pull, keyer }));
 const mark = () => h('img', { src: '/mark.svg', alt: '', width: 30, height: 30 });
 
@@ -1512,53 +1512,32 @@ function activity(p, o) {
 
 // ---------- Карточка: одна для всех типов, поля берутся из схемы ----------
 function showGraph(p, initialId) {
-  const select = h('select', { 'aria-label': 'Объект графа', class: 'knowledge-select' });
-  const content = h('div', {}, skeleton());
-  const layer = sheet('Граф знаний', [select, content], { project: p });
+  const content = h('div', { class: 'graph-content' }, skeleton());
+  const layer = sheet('Граф знаний', content, { project: p });
   layer.box.parentElement.classList.add('knowledge-sheet');
   const base = '/projects/' + p.id;
-  const get = id => call(p, 'GET', base + '/objects/' + id);
-  let revision = 0;
-  async function draw(id) {
+  const open = target => openObject(p, target);
+  let graph, revision = 0;
+  async function draw() {
     const request = ++revision;
     try {
-      const object = await get(id);
-      const assignment = object.links.find(l => l.relation === 'routed_to');
-      const [definition, node, shared] = await Promise.all([
-        schema(p, object.type),
-        assignment && get(assignment.toId),
-        assignment || object.type === 'node'
-          ? call(p, 'POST', '/query', { projectId: p.id, mode: 'list', filters: { types: ['shared_context'] }, limit: 100 })
-          : null,
+      const [{ items }, object] = await Promise.all([
+        call(p, 'GET', base + '/graph'),
+        initialId && call(p, 'GET', base + '/objects/' + initialId),
       ]);
       if (request !== revision) return;
-      if (!Array.from(select.options).some(option => option.value === id)) select.add(new Option(object.title, id));
-      select.value = id;
-      const relationLabels = Object.fromEntries(Object.entries(definition.relations).map(([key, value]) => [key, value.label]));
-      content.replaceChildren(knowledgeGraph({
-        object, node, shared: shared?.items ?? [], relationLabels,
-        report: object.fields.description === 'Инфобот · RAG' && readAnswer(object.fields),
-        open: target => openObject(p, target),
-      }));
+      graph?.destroy();
+      graph = knowledgeGraph({ items, initialId, open, typeLabel: type => typeLabel(p, type) });
+      content.replaceChildren(graph.root);
+      const report = object?.fields.description === 'Инфобот · RAG' && readAnswer(object.fields);
+      if (report) content.append(evidence(report, open));
     } catch (error) {
-      if (revision === request) content.replaceChildren(failure(error, () => draw(id)));
+      if (request === revision) content.replaceChildren(failure(error, draw));
     }
   }
-  select.onchange = () => draw(select.value);
-  layer.onChanges = () => select.value && draw(select.value);
-  layer.onClose = () => { revision++; };
-  async function start() {
-    try {
-      const { items } = await call(p, 'POST', '/query', { projectId: p.id, mode: 'list', limit: 100 });
-      if (revision) return;
-      select.replaceChildren(...items.map(item => new Option(typeLabel(p, item.type) + ' · ' + item.title, item.id)));
-      if (initialId || items.length) draw(initialId ?? items[0].id);
-      else layer.box.replaceChildren(notice('Создайте первый объект проекта'));
-    } catch (error) {
-      content.replaceChildren(failure(error, start));
-    }
-  }
-  start();
+  layer.onChanges = draw;
+  layer.onClose = () => { revision++; graph?.destroy(); };
+  draw();
 }
 
 function openObject(p, id, depth) {

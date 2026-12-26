@@ -58,9 +58,15 @@ test('Чат Nano: доступ, повтор отправки, выдача п�
     assert.equal((await ask(token,input)).tasks.length,1);
     const target={objectId:task.id,nodeId:node.objectId,op:'work'};
     const started=await t.ok(t.anna,{...target,baseVersion:2,status:'doing'});
-    const result=JSON.stringify({answer:'Ответ'.repeat(100),sources:[]});
+    const result=JSON.stringify({answer:'Ответ'.repeat(100),sources:[{id:rules.objectId},{id:rules.objectId},{id:randomUUID()}]});
     await t.ok(t.anna,{...target,baseVersion:started.version,status:'done',result});
     assert.equal((await ask('',{},t.boris)).tasks[0].result,result);
+    const map=await t.graph.map(t.boris,t.projectId);
+    const card=map.items.find(item=>item.id===task.id)!;
+    assert.deepEqual(card.sources,[rules.objectId]);
+    assert.ok(card.links.some(link=>link.relation==='about'&&link.toId===job.materialId));
+    assert.doesNotMatch(JSON.stringify(map),/ОтветОтвет|Проверяет Анна|Чат · /);
+    await assert.rejects(t.graph.map(t.stranger,t.projectId));
     await t.ok(t.anna,{op:'patch',objectId:node.objectId,baseVersion:2,patch:{fields:{memory:'Ссылка отозвана'}}});
     await assert.rejects(ask(token));
   }finally{await t.close()}

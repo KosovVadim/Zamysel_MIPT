@@ -74,6 +74,35 @@ export class Graph {
   }
   async schema(ctx: Ctx, projectId: string, type: string) { await requireMember(this.db, ctx, projectId); return typeDef(this.db, projectId, type); }
 
+  async map(ctx: Ctx, projectId: string) {
+    await requireMember(this.db, ctx, projectId);
+    // Снимок для визуализации. Поля карточек и тексты источников остаются в запросе по ID.
+    const rows = await this.db.query<{ id: string; type: string; title: string; links: Link[]; report: string | null }>(`
+      select o.id, o.type, o.title,
+        case when o.type='task' and o.fields->>'description'='Инфобот · RAG' and o.fields->>'status'='done'
+          then o.fields->>'result' end as report,
+        coalesce((select json_agg(json_build_object('relation',e.relation,'toId',e.to_id) order by e.to_id,e.relation)
+          from edges e join objects target on target.id=e.to_id and target.project_id=o.project_id and target.deleted_at is null
+          where e.from_id=o.id and e.project_id=o.project_id),'[]'::json) as links
+      from objects o where o.project_id=$1 and o.deleted_at is null order by o.updated_at desc,o.id`, [projectId]);
+    const ids = new Set(rows.map(o => o.id));
+    const items = rows.map(({ report, ...item }) => {
+      const sources = new Set<string>();
+      if (report) {
+        try {
+          const parsed = JSON.parse(report);
+          if (Array.isArray(parsed?.sources)) {
+            for (const source of parsed.sources) if (ids.has(source?.id)) sources.add(source.id);
+          }
+        } catch {
+          // Старые ответы могут быть обычным текстом.
+        }
+      }
+      return { ...item, sources: [...sources] };
+    });
+    return { items };
+  }
+
   async get(ctx: Ctx, projectId: string, id: string) {
     await requireMember(this.db, ctx, projectId);
     const [o] = await this.db.query<Row>('select * from objects where id = $1 and project_id = $2 and deleted_at is null', [uuid(id), projectId]);

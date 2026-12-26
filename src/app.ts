@@ -58,6 +58,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'GET /projects': c => access.listProjects(c.ctx.userId, c.q.cursor, c.q.limit),
     'POST /projects': c => createProject(c.ctx, c.b),
     'GET /projects/{projectId}/manifest': c => graph.manifest(c.ctx, c.p.projectId),
+    'GET /projects/{projectId}/graph': c => graph.map(c.ctx, c.p.projectId),
     'GET /projects/{projectId}/schema/{type}': c => graph.schema(c.ctx, c.p.projectId, c.p.type),
     'PUT /projects/{projectId}/schema/{type}': c => graph.extendSchema(c.ctx, c.p.projectId, c.p.type, c.b),
     'PUT /projects/{projectId}/trusted-sources': c => access.setTrustedSources(c.ctx, c.p.projectId, c.b.sources),
