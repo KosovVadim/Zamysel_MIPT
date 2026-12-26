@@ -5,6 +5,8 @@ const assets = [
   '/ui.js',
   '/art.js',
   '/nodes.js',
+  '/knowledge.js',
+  '/knowledge.css',
   '/app.css',
   '/mobile.css',
   '/fleet.css',

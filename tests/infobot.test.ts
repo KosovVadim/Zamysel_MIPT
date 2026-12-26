@@ -14,9 +14,12 @@ test('Чат Nano: доступ, повтор отправки, выдача п�
     await assert.rejects(ask('invalid'));
     await assert.rejects(ask(''));
     await assert.rejects(ask(token,{question:'  ',requestId:randomUUID()}));
-    await t.create(t.anna,'note','Правила',{body:'Проверяет Анна'});
+    const rules=await t.create(t.anna,'note','Правила',{body:'Проверяет Анна'});
+    await t.ok(t.anna,{op:'link',objectId:node.objectId,baseVersion:1,relation:'context',toId:rules.objectId});
     const overview=await ask(token,{overview:true});
     assert.ok(overview.docs?.some(d=>d.body==='Проверяет Анна'));
+    assert.deepEqual(overview.materials,[{relation:'context',toId:rules.objectId,type:'note',title:'Правила'}]);
+    assert.equal('memory' in overview,false);
     const rollback={material:{title:'Не сохранять',body:'Отмена при недоступности ноды'},requestId:randomUUID()};
     const paused=await t.create(t.anna,'node','Остановлена',{state:'paused',memory:'Чат · '+sha(token)});
     await assert.rejects(chat(t.db,t.graph,token,async()=>t.stranger.userId,rollback,'test',t.projectId,paused.objectId));
@@ -48,6 +51,9 @@ test('Чат Nano: доступ, повтор отправки, выдача п�
     const input={materialId:job.materialId,question:'Кто проверяет монтаж?',requestId:randomUUID()};
     const {tasks:[task]}=await ask(token,input);
     assert.equal(task.status,'todo');
+    assert.deepEqual(task.links.map((link:{relation:string,toId:string})=>[link.relation,link.toId]),[
+      ['routed_to',node.objectId],['about',job.materialId]
+    ]);
     assert.ok((await t.graph.get(t.anna,t.projectId,task.id)).links.some(l=>l.relation==='about'&&l.toId===job.materialId));
     assert.equal((await ask(token,input)).tasks.length,1);
     const target={objectId:task.id,nodeId:node.objectId,op:'work'};
@@ -55,7 +61,7 @@ test('Чат Nano: доступ, повтор отправки, выдача п�
     const result=JSON.stringify({answer:'Ответ'.repeat(100),sources:[]});
     await t.ok(t.anna,{...target,baseVersion:started.version,status:'done',result});
     assert.equal((await ask('',{},t.boris)).tasks[0].result,result);
-    await t.ok(t.anna,{op:'patch',objectId:node.objectId,baseVersion:1,patch:{fields:{memory:'Ссылка отозвана'}}});
+    await t.ok(t.anna,{op:'patch',objectId:node.objectId,baseVersion:2,patch:{fields:{memory:'Ссылка отозвана'}}});
     await assert.rejects(ask(token));
   }finally{await t.close()}
 });
