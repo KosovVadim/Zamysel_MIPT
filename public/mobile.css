@@ -810,6 +810,10 @@ button:active:not(:disabled) {
 
 .rail,.globalFind {display:none}
 @media(min-width:960px){
+ :root {--quick:80ms;--move:100ms}
+ button {transition:background-color var(--quick)}
+ .segments:before {transition-duration:120ms}
+ .room:not(.onboarding) :is(.dock,.middle), .compact > .body {animation:none}
  .hub,.room {background:#f9f9f9;--side:clamp(184px,14.55vw,300px);--edgePC:clamp(16px,1.78vw,40px);--work:min(54vw,1020px)}
  .rail,.globalFind {position:absolute;top:var(--edgePC);font-size:clamp(13px,.85vw,17px)}
  .rail {left:var(--edgePC);width:var(--side);bottom:var(--edgePC);display:flex;flex-direction:column;gap:clamp(9px,.77vw,16px);--pad:clamp(7px,.51vw,11px);--radius:clamp(17px,1.28vw,27px)}
@@ -841,14 +845,14 @@ button:active:not(:disabled) {
  .room .roster>.row {min-height:48px}
  .room .roster .avatar{width:40px;height:40px}
  .room .list .row{padding:14px 20px}
- .sheet,.sheet.compact,.sheet.popover,.sheet.menu {inset:0;margin:auto;height:fit-content;max-height:82dvh;width:min(560px,82vw);border-radius:30px;box-shadow:0 18px 90px #0001;animation:centerIn .24s var(--ease)}
+ .sheet,.sheet.compact,.sheet.popover,.sheet.menu {inset:0;margin:auto;height:fit-content;max-height:82dvh;width:min(560px,82vw);border-radius:30px;box-shadow:0 18px 90px #0001;animation:fade var(--move) ease-out}
  .sheet.popover{width:340px}
  .sheet.compact {width:460px;padding-top:5px}
  .sheet:before{display:none}
  .sheet>header{padding:18px 16px 12px 26px}
  .sheet>header[hidden]{display:none}
- .veil {background:#18191c38;backdrop-filter:blur(4px)}
- .leaving .sheet,.leaving .sheet.popover{translate:none;opacity:0;transition:opacity .15s}
+ .veil {background:#18191c38}
+ .leaving .sheet,.leaving .sheet.popover{translate:none;opacity:0;transition:opacity var(--quick)}
  .sheet.palette{width:min(660px,80vw);border-radius:26px}
  .palette>.body{padding:10px;gap:4px}
  .desktopQuery{display:flex;align-items:center;gap:14px;padding:0 10px 0 16px}
@@ -858,7 +862,7 @@ button:active:not(:disabled) {
  .palette .found .column{padding:6px}
  .palette .row:focus-visible{background:#eee;outline-offset:-3px}
  .screen:has(>.bar):has(.card){inset:0;margin:auto;width:min(800px,82vw);height:84dvh;border-radius:32px;overflow:hidden;box-shadow:0 0 0 100vmax #16171a40}
- @keyframes centerIn{from{scale:.95;opacity:0}}
+ button:active:not(:disabled), :is(.btn,.icon-btn,.choice,.tile):active, .leaving .sheet.popover {scale:none}
 }
 @media(min-width:960px){
  .sheet:not(.menu){inset:0;transform:none;border:0;border-radius:30px}

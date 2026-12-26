@@ -85,7 +85,7 @@ function drop(layer) {
   if (layer.el) {
     if (layer.sheet) {
       layer.el.classList.add('leaving');
-      setTimeout(() => layer.el.remove(), 160);
+      setTimeout(() => layer.el.remove(), desktop.matches ? 100 : 160);
     } else layer.el.remove();
   }
   if (layer.focus?.isConnected) layer.focus.focus({ preventScroll: true });
@@ -321,10 +321,12 @@ const emblem = (i, c) => {
   return el;
 };
 const ease = 'cubic-bezier(.2,.8,.18,1)';
-function fly(el, frames, duration = 360) {
+function fly(el, frames, duration = desktop.matches ? 100 : 360) {
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) return el.animate(frames, { duration, easing: ease });
 }
 function morph(el, from, reverse = false) {
+  // Centered desktop sheets already animate in and out via CSS.
+  if (desktop.matches) return;
   const r = el.getBoundingClientRect(),
     a = from.getBoundingClientRect();
   if (!r.width || !a.width) return;
@@ -623,7 +625,7 @@ function newProject(trigger, p) {
       choices.hidden = !choices.hidden;
       fields.hidden = !choices.hidden;
       fly(choices.hidden ? fields : choices, [
-        { opacity: 0, transform: 'scale(.88)' },
+        { opacity: 0, transform: desktop.matches ? 'none' : 'scale(.88)' },
         { opacity: 1, transform: 'none' },
       ]);
     },
@@ -689,7 +691,7 @@ function newProject(trigger, p) {
           if (top() !== layer) return;
           const panel = layer.el.querySelector('.sheet');
           panel.classList.add('created');
-          if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+          if (!desktop.matches && !matchMedia('(prefers-reduced-motion: reduce)').matches)
             await new Promise(resolve => setTimeout(resolve, 670));
           if (top() !== layer) return;
           layer.el.classList.add('handoff');
@@ -1172,7 +1174,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     body = h("div");
     scroll.replaceChildren(body);
     if (animateTab) fly(body, [
-      { opacity: 0, transform: 'translateY(10px)' },
+      { opacity: 0, transform: desktop.matches ? 'none' : 'translateY(10px)' },
       { opacity: 1, transform: 'none' },
     ]);
     body.replaceChildren(h('div', { class: 'column' }, skeleton()));
@@ -1323,7 +1325,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     el.classList.add('onboarding');
     menu.replaceChildren(art('settings'));
     inviteSheet(p);
-  } else
+  } else if (!desktop.matches)
     fly(el, [
       { opacity: 0, transform: 'scale(.96)' },
       { opacity: 1, transform: 'none' },
@@ -1517,7 +1519,7 @@ function openObject(p, id, depth) {
     ),
     h('main', { class: 'scroll' }, body),
   );
-  fly(el,[{opacity:0,transform:'translateY(25px) scale(.98)'},{opacity:1,transform:'none'}]);
+  fly(el,[{opacity:0,transform:desktop.matches ? 'none' : 'translateY(25px) scale(.98)'},{opacity:1,transform:'none'}]);
   let o,
     def,
     alive = true;
