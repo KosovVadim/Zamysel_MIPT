@@ -89,11 +89,20 @@ test('A07 и A14: приглашение, задача от агента, ста
   await anna.call('POST', '/auth/login', { login: 'Anna', password: 'длинный-пароль-1' });
   const project = await anna.call('POST', '/projects', { name: 'ОСП', preset: 'osp', requestId: 'p' }), P = `/projects/${project.id}`;
   const invite = await anna.call('POST', `${P}/invites`, { requestId: 'i' }), token = new URL(invite.url).hash.slice(8);
+  const page = await (await fetch(invite.url)).text();
+  const imageUrl = origin + '/invite.png?card=' + invite.inviteId;
+  assert.ok(page.includes('property="og:title" content="ОСП"'));
+  assert.ok(page.includes(imageUrl) && !page.includes(token));
+  const image = await fetch(imageUrl);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  const bytes = Buffer.from(await image.arrayBuffer());
+  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1200,630]);
   assert.equal((await boris.call('POST', '/invites/preview', { token })).invitedBy, 'Анна');
   await assert.rejects(boris.call('POST', '/auth/register', { token: 'чужой', name: 'Б', login: 'boris', password: 'длинный-пароль-2' }), { status: 410 });
   await boris.call('POST', '/auth/register', { token, name: 'Борис', login: 'boris', password: 'длинный-пароль-2' });
   assert.equal((await boris.call('GET', '/projects')).items.length, 0, 'до подтверждения доступа нет');
   await boris.call('POST', '/invites/accept', { token });
+  assert.equal((await fetch(imageUrl)).status, 404);
 
   const [a, b] = await Promise.all([anna, boris].map(async w => agent((await (await oauth(w)).tokens()).access_token)));
   const second = await agent((await (await oauth(boris, 'Второй клиент')).tokens()).access_token);

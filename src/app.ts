@@ -1,3 +1,4 @@
+import { inviteImage, inviteMeta } from './invite-card.ts';
 // Сборка приложения и HTTP-адаптер. Маршруты и проверка входа берутся из contract.ts.
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { randomUUID } from 'node:crypto';
@@ -213,6 +214,24 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         }
         const data = await chat(o.db, graph, request.headers.get('X-Chat-Key') ?? '', () => access.sessionUser(cookie(request)), body, meta.traceId);
         response = Response.json(data, { headers: { ...SECURITY, 'Cache-Control':'no-store' } });
+      }
+      else if ((path === '/invite.png' || (path === '/' && url.searchParams.has('card'))) && ['GET','HEAD'].includes(request.method)) {
+        const id = url.searchParams.get('card') ?? '';
+        const image = path === '/invite.png';
+        const headers = { ...SECURITY, 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Content-Type': image ? 'image/png' : 'text/html; charset=utf-8' };
+        rate('invite-card:'+meta.ip, 90, 60);
+        const [card] = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) ? await o.db.query<{name:string;icon:string}>(
+          `select p.name, p.icon from invitations i join projects p on p.id = i.project_id
+           join memberships m on m.id = i.created_by where i.id=$1 and i.revoked_at is null
+           and i.used_at is null and i.expires_at > now() and m.removed_at is null`, [id]) : [];
+        if (image) {
+          if (!card) throw notFound('Приглашение недоступно.');
+          rate('invite-images', 120, 60);
+          response = new Response(request.method === 'HEAD' ? null : new Uint8Array(await inviteImage(card.name, card.icon)), { headers });
+        } else {
+          const html = await readFile(join(publicDir, 'index.html'), 'utf8');
+          response = new Response(request.method === 'HEAD' ? null : html.replace('</head>', () => (card ? inviteMeta(origin, id, card.name) : '') + '</head>'), { headers });
+        }
       }
       else if (path === '/health') response = Response.json({ ok: true });
       else if (path === '/ready') response = await ready();

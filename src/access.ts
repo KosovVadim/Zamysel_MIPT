@@ -187,7 +187,7 @@ export class Access {
       await tx.query(`insert into invitations(id, project_id, created_by, token_hash, expires_at, shared) values ($1,$2,$3,$4, now() + make_interval(hours => $5),$6) on conflict (token_hash) do nothing`,
         [randomUUID(), projectId, me.memberId, sha(token), LIMITS.inviteHours, shared]);
       const [i] = await tx.query<{ id: string; expires_at: Date }>('select id, expires_at from invitations where token_hash = $1', [sha(token)]);
-      return { inviteId: i.id, url: `${this.origin}/#invite=${token}`, expiresAt: iso(i.expires_at) };
+      return { inviteId: i.id, url: `${this.origin}/?card=${i.id}#invite=${token}`, expiresAt: iso(i.expires_at) };
     });
   }
   revokeInvite(ctx: Ctx, projectId: string, id: string) {
