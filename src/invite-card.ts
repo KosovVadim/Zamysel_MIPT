@@ -8,7 +8,7 @@ export function inviteMeta(origin:string, id:string, name:string) {
   return `<meta property="og:type" content="website">
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="Тебя пригласили в проект в Замысле">
-<meta property="og:image" content="${origin}/invite.png?card=${id}">
+<meta property="og:image" content="${origin}/invite.png?card=${id}&amp;v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Тебя пригласили в проект «${title}»">
@@ -16,8 +16,8 @@ export function inviteMeta(origin:string, id:string, name:string) {
 }
 
 const colors = ['#FFCC00','#FF4D4D','#3586FF','#2BAE56','#D876FF'];
-const fonts = [1,2].map(i => join(import.meta.dirname,'..','public',`mulish-${i}.woff2`));
-let ready: Promise<unknown> | undefined;
+// Static Mulish Bold from both bundled subsets. Slim containers may lack WOFF2 support.
+const fontfile = join(import.meta.dirname, 'invite-bold.ttf');
 export async function inviteImage(name:string, icon:string) {
   const [shape,tone] = /^\d[0-4]$/.test(icon) ? icon : '00';
   const color = colors[Number(tone)];
@@ -28,11 +28,9 @@ export async function inviteImage(name:string, icon:string) {
     </radialGradient></defs>
     <rect width="1200" height="630" fill="white"/><rect width="1200" height="630" fill="url(#light)"/>
     ${art.labels}${avatar}</svg>`;
-  ready ??= sharp({text:{text:'A',fontfile:fonts[1],font:'Mulish 12'}}).png().toBuffer();
-  await ready;
   const text = escapeText(name.replace(/[\u0000-\u001f]/g,' ').trim() || 'Замысел');
   const title = (size:number) => sharp({text:{text:'<span foreground="#1c1c1c">'+text+'</span>',
-    fontfile:fonts[0],font:'Mulish Bold '+size,rgba:true,width:1080,align:'centre',wrap:'word-char'}}).png().toBuffer({resolveWithObject:true});
+    fontfile,font:'Mulish Bold '+size,rgba:true,width:1080,align:'centre',wrap:'word-char'}}).png().toBuffer({resolveWithObject:true});
   let label = await title(45);
   if (label.info.height > 110) label = await title(32);
   if (label.info.height > 150) label = await sharp(label.data).resize({height:150}).png().toBuffer({resolveWithObject:true});
