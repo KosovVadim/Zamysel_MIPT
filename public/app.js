@@ -2540,7 +2540,7 @@ async function inviteGate(token) {
       const manifest = await api('GET', `/projects/${r.projectId}/manifest`).catch(() => null);
       if (location.hash !== route) return;
       const [glyph, c] = /^\d[0-4]$/.test(manifest?.icon) ? [...manifest.icon].map(Number) : [0, 0];
-      welcome(root, manifest?.name ?? i.projectName, emblem(glyph, c), colors[c], boot);
+      welcome(root, manifest?.name ?? i.projectName, emblem(glyph, c), colors[c], boot, r.projectId);
     };
     if (isGuest(user)) return await accept();
     gate(

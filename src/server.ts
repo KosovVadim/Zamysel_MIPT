@@ -7,5 +7,14 @@ const { app, db, close } = await createRuntime(config, e => console.log(JSON.str
 // Локально миграции применяются сами. В production это отдельный явный шаг: npm run migrate.
 if (config.mode !== 'production') await migrate(db);
 app.files.start();
+let draining = false;
+const timer = setInterval(async () => {
+  if(draining) return;
+  draining=true;
+  try { await app.events.drain(); }
+  catch { console.error('Deadline event delivery unavailable'); }
+  finally { draining=false; }
+}, 3000);
+timer.unref();
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () => console.log(`Физтех.Замысел: ${config.publicUrl}   MCP: ${config.publicUrl}/mcp`));
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { server.close(async () => { await close(); process.exit(0); }); (server as any).closeAllConnections?.(); });
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { clearInterval(timer); server.close(async () => { await close(); process.exit(0); }); (server as any).closeAllConnections?.(); });

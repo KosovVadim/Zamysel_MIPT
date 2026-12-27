@@ -1,3 +1,4 @@
+import { deadlineEvents } from './deadline-events.ts';
 import { inviteImage, inviteMeta } from './invite-card.ts';
 // Сборка приложения и HTTP-адаптер. Маршруты и проверка входа берутся из contract.ts.
 import { createMcpHandler } from '@modelcontextprotocol/server';
@@ -22,7 +23,7 @@ type Call = { ctx: Ctx; ip: string; p: Record<string, string>; q: any; b: any; t
 const MIME: Record<string, string> = { '.webmanifest':'application/manifest+json', '.png':'image/png', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; manifest-src 'self'; worker-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 
-export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; searchOff?: string; log?: (e: Record<string, unknown>) => void; socialSignIn?: SocialSignInConfig; providerFetch?: typeof globalThis.fetch }) {
+export async function createApp(o: { db: Database; publicUrl: string; secret: string; filesDir: string; embedder: Embedder | null; proxied?: boolean; searchOff?: string; log?: (e: Record<string, unknown>) => void; socialSignIn?: SocialSignInConfig; eventSender?: Parameters<typeof deadlineEvents>[2]; providerFetch?: typeof globalThis.fetch }) {
   const origin = new URL(o.publicUrl).origin, secure = origin.startsWith('https:'), log = o.log ?? (() => {});
   const cookieName = secure ? '__Host-zamysel_session' : 'zamysel_session';
   const socialCookie = secure ? '__Host-zamysel_social' : 'zamysel_social';
@@ -30,6 +31,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     `${name}=${value ?? ''}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${value ? maxAge : 0}${secure ? '; Secure' : ''}`;
   const sessionCookie = (value: string | null) => cookieValue(cookieName, value, LIMITS.sessionDays * 86_400, 'Strict');
   const access = new Access(o.db, origin, o.secret), graph = new Graph(o.db), search = new Search(o.db, o.embedder), oauth = new OAuth(o.db, access, origin);
+  const events = deadlineEvents(o.db,o.secret,o.eventSender);
   const social = new SocialSignIn(o.db, access, origin, o.socialSignIn ?? {}, o.providerFetch);
   const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
   graph.onWrite = () => files.kick();
@@ -165,8 +167,22 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
   async function mcp(request: Request, meta: Meta) {
     meta.op = 'mcp';
     if (request.headers.has('origin')) sameOrigin(request);
-    const userId = await oauth.authenticate(request.headers.get('authorization'));
+    const principal = await oauth.authenticate(request.headers.get('authorization'));
+    const {userId}=principal;
     rate(`user:${userId}`, 600, 60);
+    // ChatGPT's webhook profile includes legacy initialize, unlike the SDK extension.
+    const msg = request.method==='POST' ? await json(request.clone()) : null;
+    if(typeof msg?.method==='string' && msg.method.startsWith('events/')){
+      if(msg.jsonrpc!=='2.0' || !['string','number'].includes(typeof msg.id) ||
+        (request.headers.has('mcp-method') && request.headers.get('mcp-method')!==msg.method)) return new Response(null,{status:400});
+      meta.op='mcp.'+msg.method;
+      if(msg.method==='events/subscribe') rate('event-sub:'+userId,12,60);
+      const answer=await events.rpc(principal,msg.method,msg.params);
+      if ('result' in answer && answer.result && request.headers.get('mcp-protocol-version')==='2026-07-28') {
+        Object.assign(answer.result,{resultType:'complete'});
+      }
+      return Response.json({jsonrpc:'2.0',id:msg.id,...answer}, {headers:{'Cache-Control':'no-store'}});
+    }
     const handler = createMcpHandler(() => createMcp(app, { userId, channel: 'mcp' }, (tool, code) => { meta.op = `mcp.${tool}`; meta.code = code; }), {
       legacy: 'stateless', responseMode: 'auto', maxRequestBodySize: LIMITS.jsonBytes, onerror: e => log({ level: 'warn', op: 'mcp_protocol', traceId: meta.traceId, error: e.message }) });
     const response = await handler.fetch(request);
@@ -175,6 +191,17 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     meta.bytes = body?.byteLength;
     await handler.close();
     const headers = new Headers(response.headers); headers.set('Cache-Control', 'no-store');
+    if(body && (msg?.method==='initialize' || msg?.method==='server/discover')){
+      const advertise=(raw:string)=>{
+        const value=JSON.parse(raw);
+        if(value.result?.capabilities) value.result.capabilities.events={};
+        return JSON.stringify(value);
+      };
+      const raw=Buffer.from(body).toString();
+      headers.delete('content-length');
+      return new Response(headers.get('content-type')?.includes('text/event-stream')
+        ? raw.replace(/^data: *({.*})$/gm,(_,line)=>'data: '+advertise(line)) : advertise(raw),{status:response.status,headers});
+    }
     return new Response(body, { status: response.status, headers });
   }
   async function transfer(request: Request, url: URL, meta: Meta) {
@@ -251,7 +278,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (meta.op !== 'static') log({ op: meta.op, status: response.status, code: meta.code, ms: Math.round(performance.now() - started), bytes: meta.bytes, traceId: meta.traceId });
     return response;
   }
-  const app = { db: o.db, origin, access, graph, search, files, oauth, fetch, createProject };
+  const app = { db: o.db, origin, access, graph, search, files, oauth, events, fetch, createProject };
   return app;
 }
 type Meta = { traceId: string; op: string; code: string; ip: string; bytes?: number };

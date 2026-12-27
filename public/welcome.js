@@ -25,7 +25,7 @@ const clients = [
   },
 ];
 
-export function welcome(root, name, emblem, color, finish) {
+export function welcome(root, name, emblem, color, finish, projectId) {
   const panel = h('main', { class: 'welcome' });
   root.replaceChildren(panel);
   let client = clients[0],
@@ -244,13 +244,25 @@ export function welcome(root, name, emblem, color, finish) {
     );
   }
   function success(label) {
+    const watch = label === 'ChatGPT' && projectId;
+    const prompt = 'В Физтех.Замысле следи за изменениями сроков моих задач в проекте ' + projectId +
+      '. Когда коллега меняет срок, прочитай задачу и сообщи мне название и актуальный срок. Ничего не меняй.';
+    const details = h('details', {class:'deadlineWatch'},
+      h('summary', {}, 'Как получать изменения сроков?'),
+      h('p', {}, 'Вставь запрос в ChatGPT на компьютере и подтверди подписку, если она доступна.'),
+      h('textarea', {readOnly:true, rows:5, value:prompt, 'aria-label':'Запрос для ChatGPT', onclick:e=>e.target.select()}),
+      button('Скопировать запрос', async e=>{
+        const target=e.currentTarget;
+        if(await copy(prompt)) target.textContent='Скопировано';
+        else details.querySelector('textarea').select();
+      }, 'later'));
     show(
       3,
       label + ' подключён',
       'Спроси в чате с ассистентом, что изменилось в проекте «' +
         name +
         '» за неделю.',
-      null,
+      watch ? details : null,
       button('Открыть проект', leave),
     );
   }

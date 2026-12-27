@@ -1,6 +1,6 @@
 // Весь путь через настоящий HTTP: вход, приглашение, OAuth, MCP-клиент, веб, история, sync второго клиента.
 import assert from 'node:assert/strict';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,7 @@ before(async () => {
   const server: any = serve({ fetch: (r: Request, env: any) => app.fetch(r, env), port: 0, hostname: '127.0.0.1' });
   await new Promise(done => server.listening ? done(null) : server.once('listening', done));
   origin = `http://127.0.0.1:${server.address().port}`;
-  app = await createApp({ db, publicUrl: origin, secret: 'k', filesDir: dir, embedder: null, log: e => logs.push(e) });
+  app = await createApp({ db, publicUrl: origin, secret: 'k', filesDir: dir, embedder: null, eventSender: req => receiver(req), log: e => logs.push(e) });
   stop = async () => { server.closeAllConnections(); await new Promise(d => server.close(d)); await app.files.stop(); await db.close(); await drop(); await rm(dir, { recursive: true, force: true }); };
 });
 after(() => stop());
@@ -361,4 +361,132 @@ test('локальный исполнитель забирает назначе�
     assert.equal(await worker(config), 'idle');
     assert.equal(sent.length, 2);
   } finally { model.closeAllConnections(); await new Promise(done => model.close(done)); }
+});
+
+let receiver: ReturnType<typeof import('@modelcontextprotocol/server/ext/events/node').nodeWebhookSender> = async () => ({
+  status: 410,
+  body: '',
+});
+test('MCP Events: colleague changes my deadline, authenticated subscriber reads latest task', async () => {
+  const owner = browser(),
+    member = browser();
+  for (const [client, login] of [
+    [owner, 'evowner'],
+    [member, 'evmember'],
+  ] as const) {
+    const credentials = { login, password: 'long-pass-12345' };
+    await app.access.createUser({ ...credentials, name: login });
+    await client.call('POST', '/auth/login', credentials);
+  }
+  const { id: projectId } = await owner.call('POST', '/projects', { name: 'Сроки', preset: 'osp', requestId: 'deadline' });
+  const access = (await (await oauth(member)).tokens()).access_token;
+  const rpc = async (method: string, params: any = {}) => {
+    const modernHeaders: Record<string, string> =
+      method === 'server/discover' ? { 'MCP-Protocol-Version': '2026-07-28', 'MCP-Method': method } : {};
+    const response = await fetch(origin + '/mcp', {
+      method: 'POST',
+      headers: {
+        ...modernHeaders,
+        Authorization: 'Bearer ' + access,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    const raw = await response.text();
+    return JSON.parse(
+      raw.startsWith('{')
+        ? raw
+        : raw
+            .split('\n')
+            .find((l) => l.startsWith('data:'))!
+            .slice(5),
+    );
+  };
+  assert.ok(
+    (await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } }))
+      .result.capabilities.events,
+  );
+  const modern = await rpc('server/discover', {
+    _meta: {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientCapabilities': {},
+      'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
+    },
+  });
+  assert.ok(modern.result?.capabilities.events, JSON.stringify(modern).slice(0, 320));
+  const name = 'task.deadline_changed',
+    key = randomBytes(32);
+  assert.equal((await rpc('events/list')).result.events[0].name, name);
+  const sub = {
+    name,
+    arguments: { projectId },
+    delivery: { mode: 'webhook', url: 'https://example.org/callback', secret: 'whsec_' + key.toString('base64') },
+  };
+  assert.ok((await rpc('events/subscribe', sub)).error);
+  const { url } = await owner.call('POST', '/projects/' + projectId + '/invites', { requestId: 'evinvite' });
+  const { memberId } = await member.call('POST', '/invites/accept', { token: new URL(url).hash.slice(8) });
+  const a = await agent((await (await oauth(owner)).tokens()).access_token),
+    b = await agent(access);
+  let failed = true,
+    received = '',
+    lastId = '',
+    calls = 0;
+  receiver = async ({ body, headers }) => {
+    const msg = JSON.parse(body);
+    const signature = createHmac('sha256', key)
+      .update(headers['webhook-id'] + '.' + headers['webhook-timestamp'] + '.' + body)
+      .digest('base64');
+    if (headers['webhook-signature'] !== 'v1,' + signature) return { status: 401, body: '' };
+    if (msg.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: msg.challenge }) };
+    calls++;
+    if (lastId && lastId !== msg.eventId) return { status: 400, body: '' };
+    lastId = msg.eventId;
+    if (failed) {
+      failed = false;
+      return { status: 503, body: '' };
+    }
+    const task = await b.call('query', { mode: 'get', projectId: msg.data.projectId, id: msg.data.taskId });
+    received = task.fields.dueDate;
+    return { status: 204, body: '' };
+  };
+  assert.equal(
+    (await rpc('events/subscribe', { ...sub, delivery: { ...sub.delivery, url: 'http://localhost' } })).error.code,
+    -32602,
+  );
+  const subscribed = await rpc('events/subscribe', sub);
+  assert.ok(subscribed.result?.id, JSON.stringify(subscribed));
+  assert.equal((await rpc('events/subscribe', sub)).result.id, subscribed.result.id);
+  const write = async (op: object) =>
+    (await a.call('mutate', { projectId, operations: [{ requestId: randomUUID(), ...op }] })).results[0];
+  const { objectId } = await write({
+    op: 'create',
+    object: { type: 'task', title: 'Демодень', fields: { assigneeId: memberId } },
+  });
+  await app.events.drain();
+  assert.equal(calls, 0);
+  const patch = async (baseVersion: number, dueDate: string) =>
+    assert.ok((await write({ op: 'patch', objectId, baseVersion, patch: { fields: { dueDate } } })).ok);
+  await patch(1, '2027-01-21');
+  await app.events.drain();
+  assert.equal(calls, 1);
+  await app.db.query('update deadline_subscriptions set next_try=now()');
+  await app.events.drain();
+  assert.equal(received, '2027-01-21');
+  const { secret, ...delivery } = sub.delivery;
+  assert.deepEqual((await rpc('events/unsubscribe', { ...sub, delivery })).result, {});
+  await patch(2, '2027-01-22');
+  await app.events.drain();
+  assert.equal(calls, 2);
+  await rpc('events/subscribe', sub);
+  await patch(3, '2027-01-23');
+  await app.db.query(
+    'update oauth_grants set revoked=true where id=(select grant_id from deadline_subscriptions where id=$1)',
+    [subscribed.result.id],
+  );
+  await app.events.drain();
+  assert.equal(calls, 2);
+  assert.equal((await app.db.query('select 1 from deadline_subscriptions where id=$1', [subscribed.result.id])).length, 0);
+  await a.client.close();
+  await b.client.close();
 });

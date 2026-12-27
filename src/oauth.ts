@@ -28,13 +28,13 @@ export class OAuth {
   db: Database; access: Access; origin: string;
   constructor(db: Database, access: Access, origin: string) { this.db = db; this.access = access; this.origin = origin; }
 
-  async authenticate(header: string | null): Promise<string> {
+  async authenticate(header: string | null) {
     const token = /^Bearer (zam_[A-Za-z0-9_-]{43})$/.exec(header ?? '')?.[1];
     const [g] = token ? await this.db.query<{ id: string; user_id: string }>(`select g.id, g.user_id from oauth_tokens t join oauth_grants g on g.id = t.grant_id
       where t.access_hash = $1 and t.expires_at > now() and not g.revoked`, [sha(token)]) : [];
     if (!g) throw new Fault(401, 'UNAUTHORIZED', 'Подключите клиент к «Замыслу» заново.');
     await this.db.query(`update oauth_grants set last_used_at = now() where id = $1 and (last_used_at is null or last_used_at < now() - interval '1 minute')`, [g.id]);
-    return g.user_id;
+    return {userId:g.user_id,grantId:g.id};
   }
   metadata(path: string) {
     const o = this.origin;
