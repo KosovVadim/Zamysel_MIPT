@@ -23,6 +23,7 @@ import {
   tone,
 } from '/ui.js';
 
+import { welcome } from '/welcome.js';
 import { fleet } from '/nodes.js';
 import { evidence, knowledgeGraph, readAnswer } from '/knowledge.js';
 const nodePanel = (p) => (p.fleet ??= fleet(p, { call, mutate, sheet, back, edit, openObject, pull, keyer }));
@@ -2491,7 +2492,11 @@ async function inviteGate(token) {
       const r = await api('POST', '/invites/accept', { token });
       sessionStorage.removeItem('invite');
       history.replaceState(null, '', `#/p/${r.projectId}`);
-      await boot();
+      const route = location.hash;
+      const manifest = await api('GET', `/projects/${r.projectId}/manifest`).catch(() => null);
+      if (location.hash !== route) return;
+      const [glyph, c] = /^\d[0-4]$/.test(manifest?.icon) ? [...manifest.icon].map(Number) : [0, 0];
+      welcome(root, manifest?.name ?? i.projectName, emblem(glyph, c), colors[c], boot);
     };
     if (isGuest(user)) return await accept();
     gate(

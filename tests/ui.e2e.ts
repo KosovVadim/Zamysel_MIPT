@@ -296,7 +296,26 @@ describe('интерфейс', { concurrency: 4 }, () => {
     const w = await world();
     try {
       const anna = await phone(w, 'anna'); await openProject(anna.page); await anna.page.click('[aria-label="Пригласить участника"]'); await anna.page.waitForSelector('.compact button.action:enabled'); const url = await anna.page.inputValue('[aria-label="Ссылка-приглашение"]'); await sound(anna.page, 'приглашение');
-      const guest = await phone(w, null); await guest.page.goto(url); await guest.page.waitForSelector('.roster'); assert.ok(!guest.page.url().includes('invite'), 'секрет убран из адреса'); await sound(guest.page, 'гостевой вход');
+      const guest = await phone(w, null); await guest.page.goto(url);
+      await guest.page.waitForSelector('.welcome h1:has-text("ОСП МФТИ")');
+      await sound(guest.page, 'онбординг');
+      await guest.page.click('[aria-label="О Замысле"]');
+      await guest.page.waitForSelector('#inviteHelp');
+      await guest.page.keyboard.press('Escape');
+      for(const label of ['ChatGPT','Claude','Gemini','Другое']){
+        await guest.page.click('.choice:text-is("'+label+'")');
+        assert.equal(await guest.page.inputValue('.welcomeAddress input'), w.origin + '/mcp');
+        if(label!=='Другое') await guest.page.click('.welcome header button');
+      }
+      await guest.page.click('.welcome .action');
+      await guest.page.waitForSelector('h1:has-text("Ждём подключения")');
+      await sound(guest.page, 'ожидание');
+      await guest.page.click('.welcome .action');
+      await guest.page.waitForSelector('h1:has-text("Не удалось подключиться")');
+      await guest.page.click('.welcome .action');
+      await guest.page.waitForSelector('.welcomeAddress');
+      await guest.page.click('.welcome .later');
+      await guest.page.waitForSelector('.roster'); assert.ok(!guest.page.url().includes('invite'), 'секрет убран из адреса'); await sound(guest.page, 'гостевой вход');
       await guest.page.waitForSelector('.roster li:nth-child(3) button'); assert.equal(await guest.page.$('[aria-label="Пригласить участника"]'), null);
       await back(anna.page);await anna.page.click('[aria-label="Меню проекта"]');await anna.page.waitForTimeout(450);await anna.page.click('.popover button:has-text("Отозвать")');await anna.page.click('.sheet .danger');await anna.page.waitForSelector('.sheet',{state:'detached'});
       await view(guest.page,'Вики');      const late = await phone(w, null); await late.page.goto(url); await late.page.waitForSelector('h1:has-text("Приглашение не открылось")');
