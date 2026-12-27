@@ -1,5 +1,5 @@
 // OAuth 2.1 для личных MCP-клиентов: DCR, Authorization Code + PKCE S256, вращаемые refresh-токены. В базе только хеши.
-// Основа — zamysel_legacy/src/oauth.ts; отличие: клиент связывается с человеком, а не с одним проектом.
+// Основа — модуль OAuth предыдущей версии «Замысла» (LICENSE-Zamysel.txt); отличие: клиент связывается с человеком, а не с одним проектом.
 import { createHash, randomUUID } from 'node:crypto';
 import { isUuid, secret, sha, type Access } from './access.ts';
 import { Fault } from './contract.ts';
