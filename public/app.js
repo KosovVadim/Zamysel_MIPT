@@ -691,10 +691,14 @@ function newProject(trigger, p) {
           refreshHome();
           if (top() !== layer) return;
           const panel = layer.el.querySelector('.sheet');
+          if (!desktop.matches) {
+            // Replace the composer history entry with the project, retaining its sheet above it.
+            stack.pop();
+            history.replaceState({ depth: layer.depth }, '', '#/p/' + r.id);
+            openProject(r.id, layer.depth, { layer, submit });
+            return;
+          }
           panel.classList.add('created');
-          if (!desktop.matches && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-            await new Promise(resolve => setTimeout(resolve, 670));
-          if (top() !== layer) return;
           layer.el.classList.add('handoff');
           await back();
           openProject(r.id, undefined, true);
@@ -706,6 +710,7 @@ function newProject(trigger, p) {
     toggle,
     submit,
   );
+  if (!p) submit.classList.add('flowAction');
   const layer = compact(p ? 'Изменить проект' : 'Новый проект', form, trigger);
 }
 /** Обычный тап открывает слой, а Ctrl/⌘ и средняя кнопка — новую вкладку. */
@@ -1330,7 +1335,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
   } else if (onboard) {
     el.classList.add('onboarding');
     menu.replaceChildren(art('settings'));
-    inviteSheet(p);
+    inviteSheet(p, undefined, onboard === true ? null : onboard);
   } else if (!desktop.matches)
     fly(el, [
       { opacity: 0, transform: 'scale(.96)' },
@@ -1407,23 +1412,42 @@ function memberSheet(p, m) {
       ),
   ]);
 }
-function inviteSheet(p, trigger) {
+function inviteSheet(p, trigger, flow) {
   const field = h('input', {
     readonly: true,
     'aria-label': 'Ссылка-приглашение',
     placeholder: 'Создаю ссылку…',
     onfocus: () => field.select(),
   });
-  const btn = h('button', { class: 'action', disabled: true }, 'Скопировать ссылку');
-  const layer = compact('Пригласить в проект', [field, btn], trigger, () => {
+  const btn = flow?.submit ?? h('button', { class: 'action', disabled: true }, 'Скопировать ссылку');
+  const close = () => {
     pull(p, true);
     if (layer.under?.classList.contains('onboarding')) {
       layer.under.classList.remove('onboarding');
       layer.under.querySelector('.cap button:last-child').replaceChildren(art('dots'));
     }
-  });
+  };
+  const layer = flow?.layer ?? compact('Пригласить в проект', [field, btn], trigger, close);
   const panel = layer.el.querySelector('.sheet'),
     key = newId();
+  if (flow) {
+    const from = panel.offsetHeight;
+    panel.classList.remove('morph-origin');
+    panel.classList.add('sharingFlow');
+    panel.setAttribute('aria-label', 'Пригласить в проект');
+    panel.getAnimations().forEach(a => a.cancel());
+    btn.type = 'button';
+    btn.disabled = true;
+    btn.setAttribute('aria-live', 'polite');
+    btn.textContent = 'Скопировать ссылку';
+    layer.box.replaceChildren(field, btn);
+    layer.onClose = close;
+    root.append(layer.el);
+    open(layer);
+    fly(panel, [{height: from + 'px'}, {height: panel.offsetHeight + 'px'}], 400);
+    fly(field, [{opacity: 0}, {opacity: 1}], 400);
+    fly(btn, [{backgroundPosition: '66.667% 50%'}, {backgroundPosition: '33.333% 50%'}], 400);
+  }
   async function make() {
     try {
       const i = await call(p, 'POST', '/projects/' + p.id + '/invites', { requestId: key, shared: true });
@@ -1441,6 +1465,7 @@ function inviteSheet(p, trigger) {
         btn.disabled = true;
         btn.textContent = 'Готово!';
         panel.classList.add('copied');
+        if (flow) fly(btn, [{backgroundPosition: '33.333% 50%'}, {backgroundPosition: '0% 50%'}], 340);
         layer.el.classList.add('success');
         setTimeout(() => {
           if (top() === layer) back();

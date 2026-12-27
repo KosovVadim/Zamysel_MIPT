@@ -931,3 +931,19 @@ button:active:not(:disabled) {
     & .btn.main {border-radius:24px}
   }
 }
+
+@media (max-width: 959.98px) {
+  .compact .action.flowAction,
+  .compact:has(> .body > input) .action.flowAction {
+    background: linear-gradient(100deg,#191a1e 48%,#3c3d40 52%) 66.667% 50% / 200% 100%;
+    opacity: 1;
+    flex: none;
+  }
+  .room.onboarding ~ div .compact.sharingFlow:not(.copied),
+  .compact.sharingFlow > .body,
+  .compact.sharingFlow.copied .action.flowAction { animation: none; }
+  .compact.sharingFlow > .body { margin-top: auto; }
+  .compact.sharingFlow:has(> .body > input) .action.flowAction { background-position: 33.333% 50%; }
+  .compact.sharingFlow.copied:has(> .body > input) .action.flowAction { background-position: 0% 50%; }
+  .compact.sharingFlow.copied { box-shadow: none; }
+}
