@@ -1419,6 +1419,32 @@ function inviteSheet(p, trigger, flow) {
     placeholder: 'Создаю ссылку…',
     onfocus: () => field.select(),
   });
+  const messengers = [
+    ['Telegram', 'https://t.me/share/url?url='],
+    ['MAX', 'https://max.ru/:share?text='],
+    ['VK Мессенджер', null],
+    ['WhatsApp', 'https://wa.me/?text='],
+  ];
+  const share = h('div', { class: 'inviteApps', role: 'group', 'aria-label': 'Поделиться ссылкой' },
+    messengers.map(([name, prefix]) => h('button', {
+      type: 'button', disabled: true,
+      'aria-label': prefix ? 'Поделиться через ' + name : 'Скопировать ссылку и открыть VK Мессенджер',
+      onclick: async () => {
+        if (!field.value) return;
+        if (prefix) {
+          window.open(prefix + encodeURIComponent(field.value), '_blank', 'noopener,noreferrer');
+          return;
+        }
+        if (await copy(field.value)) {
+          if (top() === layer) location.assign('https://vk.com/im');
+        } else {
+          field.focus();
+          field.select();
+          toast('Скопируй ссылку и вставь её в чат VK');
+        }
+      },
+    })),
+  );
   const btn = flow?.submit ?? h('button', { class: 'action', disabled: true }, 'Скопировать ссылку');
   const close = () => {
     pull(p, true);
@@ -1427,7 +1453,7 @@ function inviteSheet(p, trigger, flow) {
       layer.under.querySelector('.cap button:last-child').replaceChildren(art('dots'));
     }
   };
-  const layer = flow?.layer ?? compact('Пригласить в проект', [field, btn], trigger, close);
+  const layer = flow?.layer ?? compact('Пригласить в проект', [share, field, btn], trigger, close);
   const panel = layer.el.querySelector('.sheet'),
     key = newId();
   if (flow) {
@@ -1440,11 +1466,12 @@ function inviteSheet(p, trigger, flow) {
     btn.disabled = true;
     btn.setAttribute('aria-live', 'polite');
     btn.textContent = 'Скопировать ссылку';
-    layer.box.replaceChildren(field, btn);
+    layer.box.replaceChildren(share, field, btn);
     layer.onClose = close;
     root.append(layer.el);
     open(layer);
     fly(panel, [{height: from + 'px'}, {height: panel.offsetHeight + 'px'}], 400);
+    fly(share, [{opacity: 0}, {opacity: 1}], 400);
     fly(field, [{opacity: 0}, {opacity: 1}], 400);
     fly(btn, [{backgroundPosition: '66.667% 50%'}, {backgroundPosition: '33.333% 50%'}], 400);
   }
@@ -1452,6 +1479,7 @@ function inviteSheet(p, trigger, flow) {
     try {
       const i = await call(p, 'POST', '/projects/' + p.id + '/invites', { requestId: key, shared: true });
       field.value = i.url;
+      for (const app of share.children) app.disabled = false;
       btn.disabled = false;
       btn.textContent = 'Скопировать ссылку';
       btn.onclick = async () => {

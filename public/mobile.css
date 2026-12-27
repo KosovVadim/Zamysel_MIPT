@@ -947,3 +947,29 @@ button:active:not(:disabled) {
   .compact.sharingFlow.copied:has(> .body > input) .action.flowAction { background-position: 0% 50%; }
   .compact.sharingFlow.copied { box-shadow: none; }
 }
+
+.inviteApps { display: none; }
+@media (max-width: 959.98px) {
+  .inviteApps {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-inline: min(5vw, 20px);
+    flex: none;
+    height: 71.666px;
+  }
+  .inviteApps button {
+    border: 0;
+    padding: 0;
+    width: clamp(44px, 14.42vw, 56.667px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: url('/share.svg') no-repeat 0 50% / auto 100%;
+  }
+  .inviteApps button:nth-child(2) { background-position: 33.333% 50%; }
+  .inviteApps button:nth-child(3) { background-position: 66.667% 50%; }
+  .inviteApps button:nth-child(4) { background-position: 100% 50%; }
+  .inviteApps button:active { scale: .94; }
+  .compact.copied .inviteApps { opacity: 0; visibility: hidden; }
+  .inviteApps + input { text-align: center; }
+}
