@@ -36,13 +36,13 @@ const endpoint = z.object({
     secret: z.string().max(128).optional(),
   }),
 });
-const digest = (v: string) => createHash('sha256').update(v).digest();
+const eventDigest = (v: string) => createHash('sha256').update(v).digest();
 type Destination = { url: string; secret: string };
 type Principal = { userId: string; grantId: string };
 
 export function deadlineEvents(db: Database, appSecret: string, send = nodeWebhookSender()) {
   // Protect both the signing key and the callback path at rest.
-  const key = digest('deadline-events:v1:' + appSecret);
+  const key = eventDigest('deadline-events:v1:' + appSecret);
   function seal(id: string, destination: Destination) {
     const iv = randomBytes(12),
       cipher = createCipheriv('aes-256-gcm', key, iv);
@@ -90,7 +90,7 @@ export function deadlineEvents(db: Database, appSecret: string, send = nodeWebho
     } = parsed.data;
     const dest = new URL(url);
     if (dest.protocol !== 'https:' || dest.username || dest.password || dest.hash || dest.port) return invalid;
-    const id = digest(JSON.stringify([actor.grantId, name, projectId, url])).toString('hex');
+    const id = eventDigest(JSON.stringify([actor.grantId, name, projectId, url])).toString('hex');
     if (method === 'events/unsubscribe') {
       await db.query('delete from deadline_subscriptions where id=$1 and grant_id=$2', [id, actor.grantId]);
       return { result: {} };
@@ -110,7 +110,7 @@ export function deadlineEvents(db: Database, appSecret: string, send = nodeWebho
         !('status' in res) ||
         res.status < 200 ||
         res.status >= 300 ||
-        !timingSafeEqual(digest(JSON.parse(res.body).challenge), digest(challenge))
+        !timingSafeEqual(eventDigest(JSON.parse(res.body).challenge), eventDigest(challenge))
       )
         throw Error();
     } catch {
