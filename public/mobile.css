@@ -940,8 +940,8 @@ button:active:not(:disabled) {
     flex: none;
   }
   .room.onboarding ~ div .compact.sharingFlow:not(.copied),
-  .compact.sharingFlow > .body,
-  .compact.sharingFlow.copied .action.flowAction { animation: none; }
+  .compact.sharingFlow > .body { animation: none; }
+  .compact.sharingFlow.copied .action.flowAction { animation: glow 860ms linear 340ms forwards; }
   .compact.sharingFlow > .body { margin-top: auto; }
   .compact.sharingFlow:has(> .body > input) .action.flowAction { background-position: 33.333% 50%; }
   .compact.sharingFlow.copied:has(> .body > input) .action.flowAction { background-position: 0% 50%; }
