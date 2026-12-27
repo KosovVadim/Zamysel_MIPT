@@ -260,7 +260,11 @@ describe('интерфейс', { concurrency: 4 }, () => {
       await page.click('button:has-text("Сохранить")'); await page.waitForSelector('form.column', { state: 'detached' });
       const now = (await w.app.graph.get(w.demo.ctx.anna, w.demo.projectId, t.id)).fields; assert.deepEqual([now.description, now.dueDate], ['Мой вариант', '2027-03-01'], 'чужой срок уцелел');
 
-      await back(page); await page.click('.toolbar button'); await page.fill('form.column [name=title]', 'Созвон с лабораторией');
+      await back(page); await page.click('.toolbar button'); await page.fill('.taskComposer [name=title]', 'Созвон с лабораторией');
+      assert.equal(await page.locator('.taskComposer .input:visible').count(), 1);
+      await page.click('.taskComposer summary');
+      await page.waitForSelector('.taskComposer [name=dueDate]');
+      await page.click('.taskComposer summary');
       await page.evaluate(() => { document.getElementById('toast')!.textContent = ''; }); // уведомление о прошлом, настоящем сохранении
       let lost = false; await page.route('**/mutations', async r => { if (lost) return r.continue(); lost = true; await r.fetch(); await r.abort(); }); // сервер сохранил, ответ потерян
       await page.click('button:has-text("Создать")'); await page.waitForSelector('.form .error:has-text("Нет связи")'); assert.doesNotMatch(await page.textContent('#toast') ?? '', /Сохранено/);

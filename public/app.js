@@ -2092,7 +2092,8 @@ async function edit(p, type, o, def, initial = {}) {
     if (e.code !== 'GONE') toast(e.message);
     return;
   }
-  const quick = desktop.matches && !o;
+  const mobileTask = !desktop.matches && !o && type === 'task';
+  const quick = !o && (desktop.matches || mobileTask);
   const key = `draft:${p.id}:${o?.id ?? type}`,
     saved = JSON.parse(sessionStorage.getItem(key) ?? 'null'),
     draft = saved && Object.keys(saved.values).length ? saved : null,
@@ -2228,7 +2229,7 @@ async function edit(p, type, o, def, initial = {}) {
     sessionStorage.removeItem(key);
     await back();
     toast('Сохранено');
-    if (!o && !quick) openObject(p, r.objectId);
+    if (!o && (!quick || mobileTask)) openObject(p, r.objectId);
     pull(p);
   }
   function failed(e) {
@@ -2273,7 +2274,11 @@ async function edit(p, type, o, def, initial = {}) {
     extra.append(group);
     for (const [k, c] of Object.entries(controls)) {
       const row = c.closest('.field');
-      if (k === 'title' || k === main) {
+      if (mobileTask && k === 'title') {
+        c.placeholder = 'Название задачи';
+        c.setAttribute('aria-label', c.placeholder);
+        row.replaceChildren(c, disputes[k]);
+      } else if (k === 'title' || (!mobileTask && k === main)) {
         c.placeholder = k === 'title' ? 'Название' : fields[k].label;
         c.setAttribute('aria-label', fields[k].label);
         c.style.cssText = 'background:#f6f6f6;border:0;border-radius:20px;padding:12px 18px';
@@ -2281,7 +2286,7 @@ async function edit(p, type, o, def, initial = {}) {
         row.replaceChildren(c, disputes[k]);
       } else if (!fields[k].required || c.value) {
         group.append(row);
-        if (draft && k in draft.values) extra.open = true;
+        if (draft && k in draft.values && (!mobileTask || draft.values[k] !== fields[k].default)) extra.open = true;
       }
     }
     if (group.childElementCount) form.insertBefore(extra, error);
@@ -2289,6 +2294,14 @@ async function edit(p, type, o, def, initial = {}) {
       if (extra.contains(e.target)) extra.open = true;
     }, true);
     submit.textContent = type === 'task' ? 'Создать задачу' : type === 'note' ? 'Создать заметку' : 'Создать';
+    if (mobileTask) {
+      document.getElementById('toast').classList.remove('shown');
+      submit.className = 'action';
+      const layer = sheet('Новая задача', form, { project: p, first: controls.title });
+      layer.el.querySelector('.sheet').classList.add('compact', 'taskComposer');
+      layer.el.querySelector('header').hidden = true;
+      return;
+    }
     sheet(type === 'task' ? 'Новая задача' : type === 'note' ? 'Новая заметка' : def.label, form, { project: p, first: controls.title });
     return;
   }

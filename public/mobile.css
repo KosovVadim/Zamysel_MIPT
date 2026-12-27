@@ -973,3 +973,33 @@ button:active:not(:disabled) {
   .compact.copied .inviteApps { opacity: 0; visibility: hidden; }
   .inviteApps + input { text-align: center; }
 }
+
+.taskComposer .form { gap: 12px; }
+.taskComposer textarea[name=title] {
+  height: 50px;
+  min-height: 50px;
+  padding: 14px 20px;
+  field-sizing: content;
+  font-size: 16px;
+}
+.taskComposer .creation-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  min-height: 44px;
+  font-weight: 650;
+  font-size: 15px;
+}
+.taskComposer summary::-webkit-details-marker { display: none; }
+.taskComposer summary::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.taskComposer details[open] summary::after { transform: rotate(225deg); }
+.taskComposer details .field small { display: none; }
+.taskComposer .input:focus { outline: 2px solid #dedee0; outline-offset: 0; }
