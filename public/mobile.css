@@ -299,10 +299,15 @@ button:active:not(:disabled) {
   inset: 0 10px;
   justify-content: flex-start;
   overflow: hidden;
-  animation: widen 0.42s var(--ease);
+  left: calc(100% - var(--circle) - 10px);
+  transition: left 260ms var(--ease);
+}
+.searching > .finder:not(.closing) {
+  left: 10px;
+  transition-duration: 420ms;
 }
 .finder.closing {
-  animation: widen 0.26s var(--ease) reverse forwards;
+  pointer-events: none;
 }
 .finder .search {
   margin: 0 16px 0 20px;
@@ -328,14 +333,6 @@ button:active:not(:disabled) {
   opacity: 0;
   pointer-events: none;
   transform: scale(0.8);
-}
-@keyframes widen {
-  from {
-    left: calc(100% - var(--circle) - 10px);
-  }
-  to {
-    left: 10px;
-  }
 }
 @keyframes appear {
   from {
@@ -1003,3 +1000,9 @@ button:active:not(:disabled) {
 .taskComposer details[open] summary::after { transform: rotate(225deg); }
 .taskComposer details .field small { display: none; }
 .taskComposer .input:focus { outline: 2px solid #dedee0; outline-offset: 0; }
+
+@media (max-width: 959.98px) {
+  .sheet.morph-origin:not(.copied) { animation: none; }
+  .sheet.morph-origin:not(.copied) > :is(.body, header, .row) { animation: none; opacity: var(--reveal, 1); }
+  .leaving .sheet.popover.morph-origin { scale: none; opacity: 1; transition: none; }
+}

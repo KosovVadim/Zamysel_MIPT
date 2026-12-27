@@ -86,8 +86,14 @@ function drop(layer) {
   if (layer.el) layer.el.inert = true;
   if (layer.el) {
     if (layer.sheet) {
+      const panel = layer.el.querySelector('.sheet');
+      const active = motion.get(panel);
+      if (active && !panel.classList.contains('copied')) morph(panel, active.source, true);
       layer.el.classList.add('leaving');
-      setTimeout(() => layer.el.remove(), desktop.matches ? 100 : 160);
+      setTimeout(() => {
+        motion.get(panel)?.cancel();
+        layer.el.remove();
+      }, desktop.matches ? 100 : 160);
     } else layer.el.remove();
   }
   if (layer.focus?.isConnected) layer.focus.focus({ preventScroll: true });
@@ -326,27 +332,53 @@ const ease = 'cubic-bezier(.2,.8,.18,1)';
 function fly(el, frames, duration = desktop.matches ? 100 : 360) {
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) return el.animate(frames, { duration, easing: ease });
 }
-function morph(el, from, reverse = false) {
-  // Centered desktop sheets already animate in and out via CSS.
-  if (desktop.matches) return;
-  const r = el.getBoundingClientRect(),
-    a = from.getBoundingClientRect();
-  if (!r.width || !a.width) return;
-  const start = {
-    transform:
-      'translate(' +
-      (a.x - r.x + (a.width - r.width) / 2) +
-      'px,' +
-      (a.y - r.y + (a.height - r.height) / 2) +
-      'px) scale(' +
-      a.width / r.width +
-      ',' +
-      a.height / r.height +
-      ')',
-    borderRadius: '80px',
-  };
-  const end = { transform: 'none', borderRadius: getComputedStyle(el).borderRadius };
-  return fly(el, reverse ? [end, start] : [start, end], reverse ? 155 : 420);
+// Reveal a full-size sheet through a rounded opening. Keep text and icons at 1:1.
+// Re-read the destination while the keyboard moves or async content replaces a skeleton.
+const motion = new WeakMap();
+function morph(panel, source, reverse = false) {
+  if (desktop.matches || !source?.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const origin = source.getBoundingClientRect();
+  if (!origin.width || !origin.height) return;
+  const previous = motion.get(panel);
+  previous?.cancel();
+  panel.classList.add('morph-origin');
+  const radius = parseFloat(getComputedStyle(panel).borderTopLeftRadius);
+  const buttonRadius = Math.min(parseFloat(getComputedStyle(source).borderTopLeftRadius) || 0, origin.height / 2);
+  const bounds = (r, radius) => ({ x: r.x, y: r.y, width: r.width, height: r.height, radius });
+  const from = previous?.box ?? (reverse ? bounds(panel.getBoundingClientRect(), radius) : bounds(origin, buttonRadius));
+  const start = performance.now();
+  let frame, dx = 0, dy = 0;
+  const state = { source, box: from, cancel() {
+    cancelAnimationFrame(frame);
+    panel.style.removeProperty('transform');
+    panel.style.removeProperty('clip-path');
+    panel.style.removeProperty('--reveal');
+    motion.delete(panel);
+  }};
+  motion.set(panel, state);
+  function tick(now) {
+    if (!panel.isConnected) return state.cancel();
+    const r = panel.getBoundingClientRect();
+    const sheet = { x: r.x - dx, y: r.y - dy, width: r.width, height: r.height, radius };
+    const target = reverse ? bounds(source.getBoundingClientRect(), buttonRadius) : sheet;
+    const t = Math.min(1, Math.max(0, now - start) / (reverse ? 155 : 420));
+    const p = 1 - (1 - t) ** 3;
+    const mix = key => from[key] * (1 - p) + target[key] * p;
+    const box = state.box = { x: mix('x'), y: mix('y'), width: mix('width'), height: mix('height'), radius: mix('radius') };
+    const x = (r.width - box.width) / 2, y = (r.height - box.height) / 2;
+    dx = box.x - sheet.x - x;
+    dy = box.y - sheet.y - y;
+    panel.style.transform = `translate3d(${dx}px,${dy}px,0)`;
+    panel.style.clipPath = `inset(${y}px ${x}px round ${box.radius}px)`;
+    panel.style.setProperty('--reveal', String(reverse ? 1 - p : Math.max(0, (t - 0.23) / 0.77)));
+    if (t < 1) frame = requestAnimationFrame(tick);
+    else if (!reverse) {
+      state.cancel();
+      motion.set(panel, { source, cancel: () => motion.delete(panel) });
+    }
+  }
+  tick(start);
+  return state;
 }
 let install;
 addEventListener('beforeinstallprompt', (e) => {
@@ -358,9 +390,9 @@ addEventListener('appinstalled', () => {
   toast('Приложение установлено');
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-function settings() {
+function settings(event) {
   const body = h('div'),
-    source = document.activeElement,
+    source = event?.currentTarget ?? document.activeElement,
     layer = sheet('Настройки', body);
   if (source?.classList.contains('orb')) morph(layer.el.querySelector('.sheet'), source);
   showSettings(body);
@@ -587,17 +619,11 @@ async function readInbox(trigger) {
   }
 }
 function compact(title, content, trigger, close) {
-  const layer = sheet(title, content, {
-    onClose: () => {
-      if (trigger?.isConnected && !panel.classList.contains('copied')) morph(panel, trigger, true);
-      close?.();
-    },
-  });
+  const layer = sheet(title, content, { onClose: close });
   const panel = layer.el.querySelector('.sheet');
   panel.classList.add('compact');
-  if (trigger) panel.classList.add('morph-origin');
+  panel.querySelector('header').hidden = true;
   if (trigger) morph(panel, trigger);
-  layer.el.querySelector('header').hidden = true;
   return layer;
 }
 function newProject(trigger, p) {
@@ -1026,7 +1052,10 @@ function dock(main, p) {
       base.after(out);
       main.inert = true;
       bar.querySelector('.orb').inert = true;
+      bar.querySelector('.finder.closing')?.remove();
       bar.append(form);
+      // Establish the collapsed width before starting the reversible transition.
+      form.getBoundingClientRect();
       bar.classList.add('searching');
       historyList();
       open({
@@ -1459,6 +1488,7 @@ function inviteSheet(p, trigger, flow) {
     key = newId();
   if (flow) {
     const from = panel.offsetHeight;
+    motion.get(panel)?.cancel();
     panel.classList.remove('morph-origin');
     panel.classList.add('sharingFlow');
     panel.setAttribute('aria-label', 'Пригласить в проект');
@@ -1493,6 +1523,7 @@ function inviteSheet(p, trigger, flow) {
         if (top() !== layer) return;
         btn.disabled = true;
         btn.textContent = 'Готово!';
+        motion.get(panel)?.cancel();
         panel.classList.add('copied');
         if (flow) fly(btn, [{backgroundPosition: '33.333% 50%'}, {backgroundPosition: '0% 50%'}], 340);
         layer.el.classList.add('success');
