@@ -121,6 +121,19 @@ test('Nano · достоверные цитаты для двух частей �
   assert.ok(!JSON.stringify(other).includes('первого числа'));
 });
 
+test('Nano · убирает постороннюю цитату и перенумеровывает выбранные источники',async t=>{
+  const {calls,ask}=fixture(t);
+  const docs=[note('Резервная копия исходников','Координатор хранит записи 30 дней.'),
+    note('Инструкция','Инженер Лев создаёт резервную копию каждую пятницу в 19:00.')];
+  const q='Кто и когда делает резервную копию?';
+  for(const reply of ['1,2','2','2,2,1']) {
+    calls.reply=reply;
+    const result=await ask('copy-'+reply,q,docs);
+    assert.equal(result.answer,docs[1].body+' [1]');
+    assert.deepEqual(result.sources.map((s:{id:string})=>s.id),['Инструкция']);
+  }
+});
+
 test('Nano · длинная заметка оставляет место для второго источника, порядок его фраз сохранён',async t=>{
   const {ask}=fixture(t);
   const first=note('Лектор','Для публикации нужно получить согласие лектора. '+'А'.repeat(340)+'.');
@@ -168,6 +181,8 @@ test('Nano · объём архива и уточнение вычисляютс
   assert.equal((await ask('wrong-rate',question,[reserve,note('Tmp','Лекция 90 минут. За 2 часа получаются 6 ГБ.')])).mode,'insufficient');
   const raw={id:'raw',question:'Сколько места нужно для 10 лекций без резерва?'};
   assert.match((await ask('again','А для 18?',[profile],true,{previous:raw})).answer,/81 ГБ\. \[1\]/);
+  const changed={id:'with',question:'А для 18 лекций с резервом? '+raw.question};
+  assert.match((await ask('updated','А для 25?',docs,false,{previous:changed})).answer,/135 ГБ/);
   const conflict=await ask('conflict',question,[...docs,note('Проект','Резерв 15%.')]);
   assert.equal(conflict.mode,'insufficient');
   assert.match(conflict.answer,/расходятся/);

@@ -67,8 +67,9 @@ function archiveRequest(question, prior) {
   if (!volume.test(question) && !followup) return
   const short = followup && question.match(/^(?:а\s+)?(?:для\s+)?(\d{1,5})\s*\??$/iu)
   const count = Number(current?.[1] || short?.[1])
-  const without=/без\s+резерв/iu
-  if (count) return {count,reserve:!without.test(question) && (!followup || !without.test(prior) || /с\s+резерв/iu.test(question))}
+  // Questions in the reply chain are ordered from newest to oldest.
+  const preference = text=>text.match(/(?:^|\s)(без|с)\s+резерв/iu)?.[1]?.toLowerCase()
+  if (count) return {count,reserve:(preference(question) ?? (followup ? preference(prior) : undefined)) !== 'без'}
 }
 
 // The three inputs must be explicit, unambiguous and use the expected units.
@@ -159,9 +160,17 @@ async function extract(request,question,prior,ranked,clauses) {
     const best=options.slice().sort((a,b)=>matches(b)-matches(a))[0]
     if (matches(best)>=2) chosen.add(best)
   }
-  // Never publish generated facts or previous answers as if they were evidence.
-  const answer = [...chosen].map(r=>r.text+' ['+(r.source+1)+']').join('\n')
-  return {model,selected,answer,mode:'extract'}
+  // A direct match on a single topic can come with unrelated suggestions
+  // from another document. Keep same-document details and synonym-only answers.
+  if (clauses.length<=1 && [...chosen].some(row=>row.score>=2)) {
+    const relevant = new Set([...chosen].filter(row=>row.score).map(row=>row.source))
+    for (const row of chosen) if (!relevant.has(row.source)) chosen.delete(row)
+  }
+  // Number only the sources actually quoted. A model can skip the top hit
+  // or return phrases from the same document more than once.
+  const cited = [...new Set([...chosen].map(row=>row.source))].sort((a,b)=>a-b)
+  const answer = [...chosen].map(r=>r.text+' ['+(cited.indexOf(r.source)+1)+']').join('\n')
+  return {model,selected:cited.map(i=>selected[i]),answer,mode:'extract'}
 }
 
 export function createMemory(db, request=model) {
@@ -221,7 +230,7 @@ export function createMemory(db, request=model) {
     const prior=previous?.question?.trim().slice(0,300)
     const preferred=new Set(prior?previous.sourceIds:[])
     const all=docs.flatMap(passages)
-    const fingerprint=digest(['nano-rag-v3',question,focused,previous?.id,prior,[...preferred],all.map(c=>[c.hash,c.title,c.part])])
+    const fingerprint=digest(['nano-rag-v4',question,focused,previous?.id,prior,[...preferred],all.map(c=>[c.hash,c.title,c.part])])
     const hit=db.prepare('SELECT report FROM answers JOIN answer_keys USING(id) WHERE id=? AND fingerprint=?').get(id,fingerprint)
     if (hit) return hit.report
     const keys=terms(question), history=terms(prior||'')
