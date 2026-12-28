@@ -267,7 +267,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         const response = await device(app,id,undefined,{action:'pair'},new Headers(),value=>{key=value;});
         const data = await response.json() as {code:string};
         const href = path+'?html=read&grant='+encodeURIComponent(key);
-        return page('<h1>Код подключения: '+escape(data.code)+'</h1><p>Передайте код пользователю для подтверждения в Замысле. Код действует 5 минут. Сохраните ссылку в секрете.</p><a href="'+escape(href)+'">Проверить подключение</a>');
+        return page('<h1>Код подключения: '+escape(data.code)+'</h1><p>Передайте восьмизначный код пользователю для подтверждения в Замысле. Код действует 5 минут.</p><p>После подтверждения откройте точный URL ссылки ниже обычным веб-поиском (GET). Не обновляйте текущую страницу и не открывайте повторно ?html=pair: это создаёт новое подключение. Используйте ту же ссылку проверки для всех последующих запросов. Не передавайте секретную ссылку пользователю или третьим лицам.</p><a href="'+escape(href)+'">Проверить подключение / открыть проект после подтверждения</a><p>URL для агента: <code>'+escape(origin+href)+'</code></p>');
       }
       if (mode !== 'read') return page('Неизвестный режим.',400);
       const grant = url.searchParams.get('grant') || '';
