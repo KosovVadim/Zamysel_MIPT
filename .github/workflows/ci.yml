@@ -29,7 +29,15 @@ jobs:
           npx playwright install --with-deps chromium
           npm run model
       - name: Typecheck, PGlite, PostgreSQL and Chromium
+        env:
+          RECORD_ONBOARDING: '1'
         run: npm run check
+      - name: Save desktop onboarding screencast
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zamysel-Desktop
+          path: onboarding-video/*.webm
+          retention-days: 7
       - name: Build deployment image
         run: docker build --tag zamysel-ci .
       - name: Report missing Railway configuration

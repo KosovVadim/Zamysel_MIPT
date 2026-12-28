@@ -150,10 +150,10 @@ export function mostPrompt(projectId) {
     '4. Кратко расскажи, над чем работает команда и какие задачи сейчас актуальны.\n\n' +
     'Используй исключительно веб-поиск. Не изменяй данные проекта и не выдумывай содержимое страниц.';
 }
-export async function mostDevice(projectId, action, code, expanded = false) {
+export async function mostDevice(projectId, action, code) {
   const res = await fetch('/most/' + projectId + '/device', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, code, expanded }), signal: AbortSignal.timeout(15000)
+    body: JSON.stringify({ action, code }), signal: AbortSignal.timeout(15000)
   });
   const data = await res.json();
   if (!res.ok) throw Error(data.error.message);
@@ -163,7 +163,7 @@ export async function mostDevice(projectId, action, code, expanded = false) {
 // One native field keeps keyboard navigation, autofill and paste working across both groups.
 export function codeRow(input, code = '') {
   const digits = Array.from({length:8}, (_,i) => h('span',{},code[i]));
-  const row = h('div',{class:'codeRow'}, ...[0,4].map(i=>h('div',{'aria-hidden':'true'},digits.slice(i,i+4))));
+  const row = h('div',{class:'codeRow'}, h('div',{'aria-hidden':'true'},digits));
   if (!input) {
     row.setAttribute('aria-label',code);
     return row;
@@ -176,7 +176,11 @@ export function codeRow(input, code = '') {
       if(el.textContent!==digit){
         el.textContent=digit;
         if(digit && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-          el.animate([{opacity:0,transform:'translateY(5px) scale(.78)'},{opacity:1,transform:'none'}],{duration:175});
+          el.animate([
+            {opacity:0,transform:'translateY(13px) scale(.9)',filter:'blur(5px)'},
+            {opacity:1,transform:'translateY(-1px)',filter:'blur(.5px)',offset:.74},
+            {opacity:1,transform:'none',filter:'blur(0px)'}
+          ],{duration:148,easing:'cubic-bezier(.18,.7,.32,1)'});
       }
       el.classList.toggle('cursor',i===input.selectionStart && input.selectionEnd===i);
       el.classList.toggle('selected',i>=input.selectionStart && i<input.selectionEnd);
@@ -221,15 +225,3 @@ export async function waitForAssistant(projectId, pairingId, live) {
   return 'timeout';
 }
 
-export function mostPermissions() {
-  const select = h('select', {'aria-label':'Права ассистента'},
-    new Option('Задачи и решения', 'basic'), new Option('Расширенный доступ', 'expanded'));
-  const hint = h('small', {class:'codeTerms'});
-  select.onchange = () => {
-    hint.textContent = (select.value === 'expanded'
-      ? 'Все твои права в проекте, включая файлы, удаление данных и управление командой, если ты владелец. Можно создавать проекты и работать в них.'
-      : 'Чтение проекта, создание и изменение задач и решений.') + ' До 7 дней или до выхода из аккаунта.';
-  };
-  select.onchange();
-  return {select, view:h('div',{class:'mostPermissions'},select,hint)};
-}

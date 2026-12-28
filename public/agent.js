@@ -1,5 +1,5 @@
 import { animateScene } from "./invite-motion.js";
-import { mostPermissions, waitForAssistant, codeRow, icon, h, newId, copy, mostPrompt, mostDevice } from './ui.js';
+import { waitForAssistant, codeRow, icon, h, newId, copy, mostPrompt, mostDevice } from './ui.js';
 const $ = (s) => document.querySelector(s);
 const id = location.pathname.split('/')[2] || new URL(location.href).searchParams.get('project');
 const path = '/most/' + id;
@@ -34,12 +34,11 @@ $('#copy').onclick = async () => {
 let approval = 0;
 const manualCode=$('#approve input');
 manualCode.className='mostCode';
-const rights = mostPermissions();
-$('#approve').prepend(codeRow(manualCode), rights.view);
+$('#approve').prepend(codeRow(manualCode));
 $('#approve').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const {pairingId} = await mostDevice(id, 'approve', manualCode.value, rights.select.value === 'expanded');
+    const {pairingId} = await mostDevice(id, 'approve', manualCode.value);
     const current = ++approval;
     e.target.reset();
     manualCode.dispatchEvent(new Event("input"));

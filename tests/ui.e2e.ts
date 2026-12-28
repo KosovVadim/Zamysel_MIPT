@@ -294,14 +294,15 @@ describe('интерфейс', { concurrency: 4 }, () => {
     try {
       const anna = await phone(w, 'anna'); await openProject(anna.page); await anna.page.click('[aria-label="Пригласить участника"]'); await anna.page.waitForSelector('.compact button.action:enabled'); const url = await anna.page.inputValue('[aria-label="Ссылка-приглашение"]'); await sound(anna.page, 'приглашение');
       const guest = await phone(w, null); await guest.page.goto(url);
-      await guest.page.waitForSelector('.welcome h1:has-text("ОСП МФТИ")');
+      await guest.page.waitForSelector('.manualMcp');
+      assert.equal(await guest.page.locator('.welcome .choice').count(),0);
       await sound(guest.page, 'онбординг');
       await guest.page.click('[aria-label="О Замысле"]');
       await guest.page.waitForSelector('#inviteHelp');
       await guest.page.keyboard.press('Escape');
+      await guest.page.click('.manualMcp');
       for(const label of ['ChatGPT','Claude','Gemini','Другое']){
         await guest.page.click('.choice:text-is("'+label+'")');
-        await guest.page.click('.manualMcp');
         assert.equal(await guest.page.inputValue('.welcomeAddress input'), w.origin + '/mcp');
         if(label!=='Другое') await guest.page.click('.welcome header button');
       }
@@ -414,7 +415,7 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     await anna.page.click('[aria-label="Пригласить участника"]');
     await anna.page.waitForSelector('.compact button.action:enabled');
     await guest.page.goto(await anna.page.inputValue('[aria-label="Ссылка-приглашение"]'));
-    await guest.page.click('.choice:text-is("ChatGPT")');
+    await guest.page.waitForSelector('.manualMcp');
     const page = guest.page;
     let agent = remote.page;
     // Simulate only the browser registry. Tool execution uses real HTTP and database.
@@ -459,9 +460,9 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
       input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
     }, code);
     assert.equal(await page.inputValue('.mostCode'),code);
-    const rights = page.getByLabel('Права ассистента');
-    assert.equal(await rights.inputValue(),'basic');
-    await rights.selectOption('expanded');
+    assert.equal(await page.getByLabel('Права ассистента').count(),0);
+    assert.equal(await page.locator('.welcome .codeRow > div').count(),1);
+    assert.equal(await page.locator('.welcome .codeRow span').count(),8);
     await page.click('.welcome .action');
     await page.waitForSelector('.welcome h1:has-text("Ждём ассистента")');
     await agent.click('.pairing .action');
@@ -481,19 +482,9 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     assert.equal(await fresh.page.locator('article').count(), 0);
     await fresh.context.close();
     assert.equal(await agent.locator('#access').isVisible(), false);
-    const ax = await agent.evaluate(async()=>{
-      const execute=(window as any).executeMost;
-      const tools=await execute('project_actions',{});
-      const graph=await execute('project_action',{name:'graph',args:{}});
-      return {tools:tools.actions.call.tools,count:graph.result.items.length};
-    });
-    assert.ok(ax.tools.includes('uploadText') && !ax.tools.includes('invite'));
-    assert.ok(ax.count>0);
-    await agent.getByText('Действия ассистента',{exact:true}).click();
-    await agent.getByLabel('Операция',{exact:true}).selectOption('members');
-    await agent.getByText('Выполнить',{exact:true}).click();
-    await agent.locator('details pre[role=status]').filter({hasText:'memberId'}).waitFor();
-    await agent.getByText('Действия ассистента',{exact:true}).click();
+    const ax = await agent.evaluate(async()=> (window as any).executeMost('project_actions',{}));
+    assert.equal(ax.actions.call, undefined);
+    assert.deepEqual(ax.permissions, ['read','write_tasks_and_notes']);
     await agent.click('#create summary');
     await agent.fill('[name=title]', 'Подготовить демо');
     await agent.fill('[name=due]', '2027-01-21');
@@ -524,4 +515,57 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
   } finally {
     await w.stop();
   }
+});
+
+test('Desktop invitation, MCP picker and direct pairing', async () => {
+  const w = await world();
+  try {
+    const anna = await phone(w, 'anna');
+    await openProject(anna.page);
+    await anna.page.click('[aria-label="Пригласить участника"]');
+    await anna.page.waitForSelector('.compact button.action:enabled');
+    const invite = await anna.page.inputValue('[aria-label="Ссылка-приглашение"]');
+    const size = {width:1366,height:900};
+    const context = await browser.newContext({viewport:size,locale:'ru-RU',
+      ...(process.env.RECORD_ONBOARDING ? {recordVideo:{dir:'onboarding-video',size}} : {})});
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async(s:string)=>{(window as any).promptText=s;}}}));
+    const pause = async (ms:number)=>{ if(process.env.RECORD_ONBOARDING) await page.waitForTimeout(ms); };
+    await page.goto(invite);
+    await page.waitForSelector('.manualMcp');
+    const rect = await page.locator('.welcome').boundingBox();
+    assert.ok(rect && rect.width<=480 && Math.abs(rect.x+rect.width/2-size.width/2)<2 && Math.abs(rect.y+rect.height/2-size.height/2)<2);
+    await pause(1800);
+    await page.click('.manualMcp');
+    await pause(1200);
+    await page.click('.choice:text-is("Claude")');
+    await page.waitForSelector('.welcomeAddress');
+    await pause(1600);
+    await page.click('.welcome header button');
+    await pause(650);
+    await page.click('.welcome header button');
+    await pause(1100);
+    await page.click('.welcome .action');
+    await page.waitForSelector('.mostCode');
+    const prompt:string = await page.evaluate(()=>(window as any).promptText);
+    const link = new URL(prompt.match(/https?:\/\/\S+/)![0]);
+    const agent = await browser.newPage();
+    await agent.goto(link.origin+link.pathname);
+    await agent.getByText('Получить код').click();
+    const code = await agent.locator('.pairing .codeRow').getAttribute('aria-label');
+    assert.ok(code && /^\d{8}$/.test(code));
+    await pause(800);
+    await page.locator('.mostCode').pressSequentially(code,{delay:process.env.RECORD_ONBOARDING?175:10});
+    await pause(750);
+    await page.click('.welcome .action');
+    await page.waitForSelector('.welcome h1:has-text("Ждём ассистента")');
+    await pause(1100);
+    await agent.click('.pairing .action');
+    await page.waitForSelector('.welcome h1:has-text("Ассистент подключён")');
+    await pause(1900);
+    await context.close();
+    await agent.close();
+    await anna.context.close();
+  } finally {await w.stop();}
 });

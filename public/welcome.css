@@ -231,8 +231,8 @@
   box-shadow:0 3px 18px #00000004;
 }
 .codeRow span {
-  display:grid; place-items:center; width:24%; height:60%;
-  font:800 clamp(23px,7vw,30px)/1 Mulish,sans-serif;
+  display:grid; place-items:center; width:12.5%; height:60%;
+  font:650 clamp(23px,7vw,30px)/1 Mulish,sans-serif;
   color:#37383c; font-variant-numeric:tabular-nums; border-radius:9px;
 }
 .codeRow span:empty:after {
@@ -250,7 +250,6 @@
   position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0;
   opacity:0; cursor:text; z-index:1; font-size:20px;
 }
-.welcome .codeTerms {max-width:340px;margin:0 auto 12px;line-height:1.4;font-size:13px}
 .welcome:has(.codeRow) section>small {color:#ab413b;font-size:14px}
 .welcome:has(.codeRow) .action { transition:opacity .22s ease }
 .welcome:has(.codeRow) .action:disabled {opacity:.43}
@@ -270,7 +269,6 @@
 #approve button {width:100%}
 @media(prefers-reduced-motion:no-preference){
   .codeRow>div{animation:digitGroup .38s cubic-bezier(.2,.75,.3,1.2) both}
-  .codeRow>div+div{animation-delay:.07s}
   @keyframes digitGroup{from{transform:translateY(9px) scale(.94);opacity:0}}
 }
 @media(max-height:650px){
@@ -281,6 +279,15 @@
 @media(max-height:510px){
   .welcome:has(.codeRow) .welcomeArt{height:0}
 }
-.mostPermissions {display:grid;gap:8px;width:100%;text-align:center}
-.mostPermissions select {width:100%;min-height:46px;border:0;border-radius:24px;padding:0 16px;background:var(--surface,#f3f3f3);color:inherit;font:inherit;font-weight:650}
-.mostPermissions .codeTerms {display:block;font-size:13px;line-height:1.4;margin:0 auto 6px;max-width:340px}
+
+@media (min-width:960px) {
+  .welcome:not(.pairing) {
+    width:460px; max-width:calc(100vw - 48px); height:min(730px, 100dvh - 48px);
+    padding:20px 28px 18px; border-radius:36px; background:var(--bg);
+    box-shadow:0 12px 54px rgb(0 0 0 / 6%),0 0 0 100vmax var(--surface);
+  }
+  .welcome:not(.pairing) header button {width:48px;height:48px;min-height:48px}
+  .welcome:not(.pairing) .welcomeArt {height:clamp(112px,22dvh,185px)}
+  .welcome:not(.pairing) .action {min-height:52px;height:54px}
+  #inviteHelp {top:max(102px,50dvh - 287px);right:calc(50vw - 202px)}
+}

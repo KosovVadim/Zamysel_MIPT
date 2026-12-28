@@ -2549,8 +2549,8 @@ async function inviteGate(token) {
     boot();
   };
   try {
-    const i = await api('POST', '/invites/preview', { token }),
-      user = await guestSession(token);
+    const i = await api('POST', '/invites/preview', { token });
+    await guestSession(token);
     const accept = async () => {
       const r = await api('POST', '/invites/accept', { token });
       sessionStorage.removeItem('invite');
@@ -2561,16 +2561,7 @@ async function inviteGate(token) {
       const [glyph, c] = /^\d[0-4]$/.test(manifest?.icon) ? [...manifest.icon].map(Number) : [0, 0];
       welcome(root, manifest?.name ?? i.projectName, emblem(glyph, c), colors[c], boot, r.projectId);
     };
-    if (isGuest(user)) return await accept();
-    gate(
-      `Проект «${i.projectName}»`,
-      h('p', {}, `Вас приглашает ${i.invitedBy}. Ссылка действует до ${moment(i.expiresAt)}.`),
-      h('div', { class: 'form' },
-        h('p', {}, `Вы вошли как ${user.name}.`),
-        h('button', { type: 'button', class: 'btn main wide', onclick: (e) => busy(e.currentTarget, accept) }, 'Вступить в проект'),
-        h('button', { type: 'button', class: 'btn quiet', onclick: leave }, 'Не сейчас'),
-      ),
-    );
+    await accept();
   } catch (e) {
     if (e.code !== 'NETWORK') sessionStorage.removeItem('invite');
     gate(

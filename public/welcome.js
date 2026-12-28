@@ -1,4 +1,4 @@
-import { mostPermissions, waitForAssistant, codeRow, mostDevice, mostPrompt, api, h, icon, copy, busy } from '/ui.js';
+import { waitForAssistant, codeRow, mostDevice, mostPrompt, api, h, icon, copy, busy } from '/ui.js';
 import { animateScene } from '/invite-motion.js';
 
 const clients = [
@@ -102,15 +102,15 @@ export function welcome(root, name, emblem, color, finish, projectId) {
         (e) =>
           busy(e.currentTarget, () => {
             client = c;
-            return projectId ? viaLink() : load();
+            return load();
           }),
         'choice',
       ),
     );
-    show(0, [h('small', {}, 'Добро пожаловать в проект'), name], null, null, [
+    show(0, 'Выбери ассистента', null, null, [
       choices,
       skip(),
-    ]);
+    ], projectId ? viaLink : leave);
   }
   function viaLink() {
     const prompt = mostPrompt(projectId);
@@ -125,9 +125,9 @@ export function welcome(root, name, emblem, color, finish, projectId) {
         copyPrompt.textContent = 'Я скопировал запрос';
       }
     });
-    show(1, client.name === 'Другое' ? 'Подключить ассистента' : 'Подключить ' + client.name,
-      'Вставь запрос в чат с ассистентом. Понадобится режим, в котором ассистент может нажимать кнопки на сайте.',
-      field, [copyPrompt, button('Подключить через MCP', load, 'manualMcp'), skip()], intro);
+    show(1, 'Подключить ассистента',
+      'Скопируй запрос и отправь его в чат с ассистентом, чтобы подключить его к проекту «' + name + '».',
+      field, [copyPrompt, button('Подключить через MCP', intro, 'manualMcp'), skip()], leave);
   }
   async function waitForRead(pairingId) {
     const open = button('Открыть проект', leave, 'later');
@@ -149,7 +149,6 @@ export function welcome(root, name, emblem, color, finish, projectId) {
     }
   }
   function enterCode() {
-    const rights = mostPermissions();
     const field = h('input', { class: 'mostCode', inputmode: 'numeric', maxlength: 8,
       autocomplete: 'one-time-code', placeholder: '8 цифр', 'aria-label': 'Код ассистента' });
     const status = h('small', { role: 'status' });
@@ -161,7 +160,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
       approve.disabled = field.readOnly = true;
       field.blur();
       try {
-        const {pairingId} = await mostDevice(projectId, 'approve', field.value, rights.select.value === 'expanded');
+        const {pairingId} = await mostDevice(projectId, 'approve', field.value);
         if (approve.isConnected) waitForRead(pairingId);
       } catch (e) {
         status.textContent = e.message;
@@ -176,10 +175,9 @@ export function welcome(root, name, emblem, color, finish, projectId) {
       approve.disabled = field.value.length !== 8;
     };
     field.onkeydown = e => { if (e.key === 'Enter') approve.click(); };
-    const assistant = client.name === 'Другое' ? 'ассистентом' : client.name;
     show(2, 'Введи код из чата',
-      'Вставь 8 цифр, которые пришли в твоём чате с ' + assistant + '.',
-      [row, status], [rights.view,approve, skip()], viaLink);
+      'Вставь 8 цифр из ответа ассистента.',
+      [row, status], [approve, skip()], viaLink);
   }
   async function load() {
     const id = revision;
@@ -335,5 +333,5 @@ export function welcome(root, name, emblem, color, finish, projectId) {
       button('Открыть проект', leave),
     );
   }
-  intro();
+  if (projectId) viaLink(); else intro();
 }
