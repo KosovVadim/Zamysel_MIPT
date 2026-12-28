@@ -443,8 +443,7 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     const link = new URL(prompt.match(/https?:\/\/\S+/)![0]);
     assert.equal(link.origin, w.origin);
     assert.match(link.pathname, /^\/most\/[a-f0-9-]{36}$/);
-    assert.equal(link.searchParams.get('html'), 'pair');
-    assert.match(link.searchParams.get('nonce') ?? '', /^[0-9a-f]{32}$/);
+    assert.match(link.searchParams.get('access') ?? '', /^[\w-]{43}$/);
     // The interactive browser uses the same project path without the agent-only rendering mode.
     const url = link.origin + link.pathname;
     await agent.goto(url);
@@ -563,10 +562,9 @@ test('Desktop invitation, MCP picker and direct pairing', async () => {
     await page.waitForSelector('.mostCode');
     const prompt:string = await page.evaluate(()=>(window as any).promptText);
     const link = new URL(prompt.match(/https?:\/\/\S+/)![0]);
-    const agent = await browser.newPage();
-    await agent.goto(link.origin+link.pathname);
-    await agent.getByText('Получить код').click();
-    const code = await agent.locator('.pairing .codeRow').getAttribute('aria-label');
+    const agent = await browser.newPage({javaScriptEnabled:false});
+    await agent.goto(link.href);
+    const code = (await agent.locator('h1').innerText()).match(/\d{8}/)?.[0];
     assert.ok(code && /^\d{8}$/.test(code));
     await pause(800);
     await page.locator('.mostCode').pressSequentially(code,{delay:process.env.RECORD_ONBOARDING?175:10});
@@ -574,7 +572,8 @@ test('Desktop invitation, MCP picker and direct pairing', async () => {
     await page.click('.welcome .action');
     await page.waitForSelector('.welcome h1:has-text("Ждём ассистента")');
     await pause(1100);
-    await agent.click('.pairing .action');
+    await agent.goto(link.href);
+    await agent.getByText('МОСТ — чтение проекта').waitFor();
     await page.waitForSelector('.welcome h1:has-text("Ассистент подключён")');
     await pause(1900);
     await context.close();

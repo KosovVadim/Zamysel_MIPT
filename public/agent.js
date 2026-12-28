@@ -23,7 +23,8 @@ let tasks = [],
 const feedback = $('#feedback');
 const device = (action, code) => mostDevice(id, action, code);
 $('#copy').onclick = async () => {
-  const prompt = mostPrompt(id);
+  let prompt;
+  try { prompt = await mostPrompt(id); } catch (e) { feedback.textContent = e.message; return; }
   if (await copy(prompt)) feedback.textContent = 'Запрос скопирован. Вставьте его в чат.';
   else {
     $('#prompt').hidden = false;

@@ -113,10 +113,17 @@ export function welcome(root, name, emblem, color, finish, projectId) {
     ], projectId ? viaLink : leave);
   }
   function viaLink() {
-    const prompt = mostPrompt(projectId);
-    const field = h('textarea', { class: 'mostPrompt', readonly: true, rows: 4, hidden: true, value: prompt, 'aria-label': 'Запрос для ассистента' });
+    const status = h('small', {role:'status'});
+    const field = h('textarea', { class: 'mostPrompt', readonly: true, rows: 4, hidden: true, value: '', 'aria-label': 'Запрос для ассистента' });
     const copyPrompt = button('Скопировать запрос', async () => {
       if (!field.hidden) return enterCode();
+      copyPrompt.disabled = true;
+      let prompt;
+      try { prompt = await mostPrompt(projectId); }
+      catch (e) { status.textContent = e.message; return; }
+      finally { copyPrompt.disabled = false; }
+      if (!copyPrompt.isConnected) return;
+      field.value = prompt;
       if (await copy(prompt)) {
         if (copyPrompt.isConnected) enterCode();
       } else {
@@ -127,11 +134,11 @@ export function welcome(root, name, emblem, color, finish, projectId) {
     });
     show(1, 'Подключить ассистента',
       'Скопируй запрос и отправь его в чат с ассистентом, чтобы подключить его к проекту «' + name + '».',
-      field, [copyPrompt, button('Подключить через MCP', intro, 'manualMcp'), skip()], leave);
+      [field,status], [copyPrompt, button('Подключить через MCP', intro, 'manualMcp'), skip()], leave);
   }
   async function waitForRead(pairingId) {
     const open = button('Открыть проект', leave, 'later');
-    show(2, 'Ждём ассистента', 'Вернись в чат и попроси ассистента обновить страницу проекта.', null, open);
+    show(2, 'Ждём ассистента', 'Напиши ассистенту «Ввёл код», чтобы он снова открыл ссылку.', null, open);
     const step = revision;
     let state;
     try { state = await waitForAssistant(projectId, pairingId, () => live(step)); }

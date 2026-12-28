@@ -1,4 +1,4 @@
-import {activate,device,pairedUser} from './most-device.ts';
+import {activate,device,pairedUser,issueLink,webCredentials} from './most-device.ts';
 import {delta,most,mostLink,negotiate,stream,waitForEvent} from './most.ts';
 import { deadlineEvents } from './deadline-events.ts';
 import { inviteImage, inviteMeta } from './invite-card.ts';
@@ -252,7 +252,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response(null, { status: 405, headers });
     const deviceName = (secure ? '__Host-' : '') + 'most_' + id;
     // Explicit cookie-free, read-only HTML transport for agents with URL fetch only.
-    if (!path.endsWith('/device') && (url.searchParams.has('html') || url.searchParams.has('grant'))) {
+    if (!path.endsWith('/device') && (url.searchParams.has('html') || url.searchParams.has('access') || url.searchParams.has('grant'))) {
       headers.set('Content-Type', 'text/html; charset=utf-8');
       headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
       headers.set('Referrer-Policy','no-referrer');
@@ -261,7 +261,8 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         '<!doctype html><html lang="ru"><meta charset="utf-8"><title>МОСТ</title><main>'+body+'</main></html>', {status,headers});
       if (request.method === 'HEAD') return page('');
       if (request.method !== 'GET') return page('Только чтение.',405);
-      const mode = url.searchParams.get('html') ?? 'read';
+      const nonce = url.searchParams.get('access');
+      const mode = nonce !== null ? 'read' : url.searchParams.get('html') ?? 'read';
       meta.op = mode === 'pair' ? 'most.html.pair' : 'most.html.read';
       if (mode === 'pair') {
         rate('pair:' + meta.ip, 15, 300);
@@ -272,7 +273,21 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         return page('<h1>Код подключения: '+escape(data.code)+'</h1><p>Покажи только код. Он действует 5 минут. Дождись подтверждения от пользователя. Не обновляй эту страницу.</p><p>После подтверждения перейди по ссылке «Открыть проект» ниже. Не отправляй адрес в поисковую строку и не показывай его пользователю.</p><a href="'+escape(href)+'">Открыть проект</a><p>URL для агента: <code>'+escape(href)+'</code></p>');
       }
       if (mode !== 'read') return page('Неизвестный режим.',400);
-      const grant = url.searchParams.get('grant') || '';
+      let grant = url.searchParams.get('grant') || '';
+      if (nonce !== null) {
+        if (!/^[\w-]{43}$/.test(nonce)) return page('Скопируйте новый запрос в Замысле.',401);
+        const credentials = webCredentials(o.secret,id,nonce);
+        grant = credentials.token;
+        const [pending] = await app.db.query(
+          `select 1 from most_devices d join sessions s on s.token_hash=d.session_hash and s.expires_at>now()
+           join memberships m on m.id=d.member_id and m.removed_at is null and m.user_id=s.user_id
+           where d.project_id=$1 and d.device_hash=$2 and d.challenge_hash=$3 and d.expires_at>now()`,
+          [id,sha(grant),sha(id+':'+credentials.code)]);
+        if (pending) {
+          meta.op='most.html.pending';
+          return page('<h1>Код подключения: '+credentials.code+'</h1><p>Покажи только код. После подтверждения снова открой исходную ссылку пользователя. Не публикуй адрес.</p>');
+        }
+      }
       if (!grant || grant.length > 256) return page('Откройте ссылку получения кода.',401);
       let user;
       try { user = await pairedUser(app,id,grant); }
@@ -289,7 +304,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         if (value !== null) raw[field]=value;
       }
       const ctx = {userId:user.userId,channel:'web' as const};
-      const link = (action: string, extra = '') => escape(path+'?grant='+encodeURIComponent(grant)+'&action='+action+extra);
+      const link = (action: string, extra = '') => escape(path+(nonce !== null ? '?access='+encodeURIComponent(nonce) : '?grant='+encodeURIComponent(grant))+'&action='+action+extra);
       let data: {result:unknown};
       try {
         if (action === 'overview' || (action === 'search' && !raw.text?.trim())) {
@@ -317,6 +332,11 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       if (request.method !== 'POST') throw notFound();
       const body = await json(request, 1024);
       const action = body?.action;
+      if (action === 'issue') {
+        meta.op='most.html.issue';
+        rate('issue:'+meta.ip,60,300);
+        return issueLink(app,id,cookie(request),o.secret,headers);
+      }
       if (action === 'status') rate('status:' + meta.ip, 240, 60);
       else if (action === 'revoke') rate('revoke:' + meta.ip, 60, 60);
       else rate('pair:' + meta.ip, 15, 300);

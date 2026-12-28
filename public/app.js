@@ -1139,7 +1139,8 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         p.manifest.infobotNodeId && option('node', 'Чат с Инфоботом', chat),
         option('history', 'История проекта', () => activity(p)),
         option('copy', 'Скопировать запрос для ассистента', async () => {
-          const prompt = mostPrompt(p.id);
+          let prompt;
+          try { prompt = await mostPrompt(p.id); } catch (e) { toast(e.message); return; }
           if (await copy(prompt)) toast('Вставьте запрос в чат с ассистентом');
           else window.prompt('Скопируйте запрос', prompt);
         }),
