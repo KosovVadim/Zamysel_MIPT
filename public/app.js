@@ -1,5 +1,6 @@
 import {
   api,
+  appearance,
   ApiError,
   avatar,
   busy,
@@ -414,6 +415,7 @@ function desktopFrame(el,id) {
   const projectsList = h('nav',{class:'projectList','aria-label':'Проекты'});
   const rail = h('aside',{class:'rail'},projectsList,
     button('Новый проект','plus',e=>newProject(e.currentTarget)),
+    id && h('div',{class:'project-shortcuts'}),
     h('div',{class:'utilities'},button('Уведомления','inbox',e=>readInbox(e.currentTarget)),button('Настройки','settings',settings)));
   const find = h('button',{class:'globalFind',onclick:e=>desktopSearch(null,e.currentTarget)},art('search'),'Поиск вообще по всему',h('kbd',{},/Mac/.test(navigator.platform)?'⌘ K':'Ctrl + K'));
   el.append(rail,find);
@@ -769,6 +771,7 @@ async function showSettings(body) {
       h(
         'div',
         { class: 'settings' },
+        h('section', {class:'theme-line'}, h('h2', {}, 'Оформление'), appearance()),
         h('section', {}, h('h2', {}, 'Аккаунт'), h('div', {}, h('strong', {}, user.name), h('p', {}, isGuest(user) ? 'Гостевой доступ действует в этом браузере до завершения сессии.' : user.login))),
         h(
           'section',
@@ -1110,6 +1113,21 @@ function openProject(id, depth, onboard = false, railPosition = null) {
   let view,
     state = [];
   const people = { id: 'people', title: 'Люди', types: [] };
+  const memory = { id:'memory', title:'Память', types:['shared_context','node'] };
+  const chat = () => location.assign('/infobot.html');
+  const selectView = key => choose(p.manifest.views.find(v=>v.id===key));
+  function shortcuts() {
+    const shortcut = (key,title,run,active) => h('button',{onclick:run,'aria-current':active && 'page'},icon(key),title);
+    el.querySelector('.project-shortcuts').replaceChildren(
+      ...[
+        p.manifest.infobotNodeId && shortcut('node','Инфобот',chat),
+        shortcut('graph','Граф знаний',()=>showGraph(p)),
+        shortcut('shared_context','Память',()=>choose(memory),view===memory),
+        shortcut('node','Ноды',()=>selectView('nodes'),view.id==='nodes'),
+        shortcut('grid','Канбан',()=>selectView('kanban'),view.id==='kanban')
+      ].filter(Boolean)
+    );
+  }
   function actions() {
     if (!view) return;
     const layer = sheet('Меню проекта', []);
@@ -1132,8 +1150,10 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     const owner = p.manifest.role === 'owner';
     panel.replaceChildren(
       ...[
-        id === 'd019e098-cc01-4271-a1c4-4ceea10d86d8' && option('node', 'Чат с Инфоботом', () => location.assign('/infobot.html')),
+        p.manifest.infobotNodeId && option('node', 'Чат с Инфоботом', chat),
         option('graph', 'Граф знаний', () => showGraph(p)),
+        option('shared_context', 'Память проекта', () => choose(memory)),
+        option('grid', 'Канбан', () => selectView('kanban')),
         option('history', 'История проекта', () => activity(p)),
         owner && option('edit', 'Изменить проект', () => newProject(menu, p)),
         owner && option('copy', 'Пригласить по ссылке', () => inviteSheet(p)),
@@ -1209,6 +1229,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     );
     const animateTab = !switching || !!view;
     view = v;
+    shortcuts();
     localStorage.setItem('view:' + id, v.id);
     state = [];
     scroll.scrollTop = 0;
@@ -1227,7 +1248,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
       mode: 'list',
       projectId: id,
       limit,
-      ...(view.id === 'wiki' ? { filters: { types: view.types } } : { view: view.id }),
+      ...(view.id === 'wiki' || view === memory ? { filters: { types: view.types } } : { view: view.id }),
       ...(cursor ? { cursor } : {}),
     });
   async function show() {
@@ -1287,7 +1308,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
       shelf = body.querySelector('.board')?.scrollLeft;
     const total = state.reduce((n, s) => n + s.items.length, 0),
       partial = state.some((s) => s.nextCursor),
-      create = view.types.filter((t) => t !== 'skill');
+      create = view === memory ? ['shared_context'] : view.types.filter((t) => t !== 'skill');
     const bar = h(
       'div',
       { class: 'toolbar' },
@@ -1299,7 +1320,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
           class: 'btn quiet',
           onclick: () => (create.length > 1 ? chooseType(p, create) : create[0] === 'file' ? upload(p) : edit(p, create[0])),
         },
-        'Добавить',
+        view === memory ? [icon('plus'),'Запись'] : 'Добавить',
       ),
     );
     const rows = state[0].items;
@@ -1309,8 +1330,24 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         { class: 'list' },
         items.map((o) => row(p, o)),
       );
+    if (view === memory) {
+      const blocks = [
+        ['shared_context','Общий контекст','Правила и решения, доступные всем нодам проекта.'],
+        ['node','Память нод','Заметки отдельных исполнителей. Откройте профиль, чтобы проверить память и материалы.']
+      ].map(([type,title,hint])=>{
+        const entries=rows.filter(o=>o.type===type);
+        return h('section',{class:'memory-block'},h('h2',{},icon(type),title),h('p',{class:'hint'},hint),
+          entries.length?list(entries):h('p',{class:'meta'},partial?'На этой странице записей нет':'Пока пусто'));
+      });
+      body.replaceChildren(h('div',{class:'column records'},bar,blocks,more(state[0])));
+      return;
+    }
+    const kanban = view.id === 'kanban';
+    if (kanban || view.id === 'tasks') bar.append(
+      h('button',{class:'btn quiet board-toggle',onclick:()=>selectView(kanban?'tasks':'kanban')},
+        icon(kanban?'task':'grid'),kanban?'Список':'Канбан'));
     const groups =
-      view.id === 'tasks'
+      kanban ? taskBoard(p,rows) : view.id === 'tasks'
         ? Object.entries(STATUS).map(([key, label]) => {
             const items = rows.filter((o) => (o.fields.status || 'todo') === key);
             return items.length ? h('section', { 'aria-label': label }, h('h2', {}, label), list(items)) : null;
@@ -1325,6 +1362,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         more(state[0]),
       ),
     );
+    if (kanban && shelf != null && body.querySelector('.board')) body.querySelector('.board').scrollLeft=shelf;
     if (focused) body.querySelector(`[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
   async function start() {
@@ -1338,7 +1376,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         wiki = views.find((v) => v.id === 'wiki');
       wiki.types = [...new Set(views.filter((v) => ['wiki', 'startups', 'experts'].includes(v.id)).flatMap((v) => v.types))];
       const saved = localStorage.getItem('view:' + id);
-      choose(['wiki', 'tasks', 'nodes'].includes(saved) ? views.find((v) => v.id === saved) : people);
+      choose(saved === 'memory' ? memory : ['wiki', 'tasks', 'nodes','kanban'].includes(saved) ? views.find((v) => v.id === saved) : people);
     } catch (e) {
       if (e.code !== 'GONE') body.replaceChildren(h('div', { class: 'column' }, failure(e, start)));
     }
@@ -1374,8 +1412,49 @@ function openProject(id, depth, onboard = false, railPosition = null) {
   start();
   if (p.cursor) pull(p, true);
 }
+function taskBoard(p,rows) {
+  let moving;
+  const board=h('div',{class:'board', 'aria-label':'Задачи по статусам'});
+  for(const [status,label] of Object.entries(STATUS)){
+    const items=rows.filter(t=>t.fields.status===status);
+    const lane=h('section',{'aria-label':label},h('h2',{},icon(status),label,h('span',{},String(items.length))));
+    const shift = (task,target) => {
+      if(!task || task.fields.status===target || task.busy)return;
+      task.busy=true;
+      const select=task.select;
+      select.disabled=true;
+      busy(select,async()=>{
+        await mutate(p,{op:'patch',objectId:task.id,baseVersion:task.version,patch:{fields:{status:target}}});
+        await pull(p);
+        toast('Статус изменён · '+STATUS[target]);
+      },async error=>{toast(error.message);await pull(p)}).finally(()=>{
+        task.busy=false; select.disabled=false; select.value=task.fields.status;
+      });
+    };
+    lane.ondragover=e=>{if(moving){e.preventDefault();lane.classList.add('receiving')}};
+    lane.ondragleave=e=>{if(!lane.contains(e.relatedTarget))lane.classList.remove('receiving')};
+    lane.ondrop=e=>{if(moving){e.preventDefault();shift(moving,status);moving=null;lane.classList.remove('receiving')}};
+    for(const task of items){
+      const card=row(p,task);
+      card.draggable=true;
+      card.querySelector('a').draggable=false;
+      card.ondragstart=e=>{moving=task;e.dataTransfer.setData('text/plain',task.title);e.dataTransfer.effectAllowed='move'};
+      card.ondragend=()=>{moving=null;board.querySelectorAll('.receiving').forEach(l=>l.classList.remove('receiving'))};
+      const select=h('select',{class:'input','aria-label':'Статус · '+task.title,onchange:e=>shift(task,e.target.value)},
+        Object.entries(STATUS).map(([id,text])=>new Option(text,id,false,id===status)));
+      task.select=select;
+      card.append(select);
+      lane.append(h('ul',{class:'list'},card));
+    }
+    if(!items.length)lane.append(h('div',{class:'empty'},'Задач нет'));
+    board.append(lane);
+  }
+  return board;
+}
 function about(p, o) {
   const f = o.fields;
+  if(o.type === 'shared_context') return f.body || 'Нет текста';
+  if(o.type === 'node') return f.memory?.replace(/· [a-f0-9]{64}$/, '') || 'Нет записей в памяти';
   if (o.type === 'task')
     return f.dueDate ? `${isPast(f.dueDate) && f.status !== 'done' ? 'Срок прошёл' : 'Срок'} ${day(f.dueDate)}` : 'Без срока';
   if (o.type === 'program')
@@ -1612,10 +1691,10 @@ function showGraph(p, initialId) {
       ]);
       if (request !== revision) return;
       graph?.destroy();
-      graph = knowledgeGraph({ items, initialId, open, typeLabel: type => typeLabel(p, type) });
+      graph = knowledgeGraph({ items, initialId, open, storageKey: p.id + ':' + p.manifest.selfMemberId, previous: graph?.state, typeLabel: type => typeLabel(p, type) });
       content.replaceChildren(graph.root);
       const report = object?.fields.description === 'Инфобот · RAG' && readAnswer(object.fields);
-      if (report) content.append(evidence(report, open));
+      if (report) content.append(evidence(report, open, object.title));
     } catch (error) {
       if (request === revision) content.replaceChildren(failure(error, draw));
     }
@@ -1857,7 +1936,15 @@ function openObject(p, id, depth) {
     const isTask = o.type === 'task',
       skip = isTask ? ['status', 'assigneeId'] : o.file ? ['mime', 'size'] : [];
     const groups = Object.create(null);
+    const report = isTask && o.fields.description === 'Инфобот · RAG' && readAnswer(o.fields);
     const extra = nodePanel(p).controls(o);
+    if(report) {
+      skip.push('description','result');
+      if(report.mode !== 'insufficient' && report.sources.length) extra.push(
+        h('button',{type:'button',class:'btn',onclick:()=>edit(p,'shared_context',null,null,{
+          title:o.title,body:report.answer+'\n\n'+report.sources.map((s,i)=>'['+(i+1)+'] '+s.title+' · v'+s.version).join('\n')
+        },o.id)},icon('shared_context'),'В память проекта'));
+    }
     const unlink = (l) =>
       !editBtn.hidden &&
       l.toId &&
@@ -1877,6 +1964,8 @@ function openObject(p, id, depth) {
       h('h1', {}, o.title),
       ...o.sources.map(source),
       isTask ? quick() : '',
+      report && h('section',{class:'answer-card'},h('h2',{},'Ответ Инфобота'),h('p',{class:'text'},report.answer),
+        evidence(report,target=>openObject(p,target),o.title)),
       ...Object.entries(def.fields)
         .filter(([k]) => !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '')
         .map(([k, f]) => h('section', {}, o.type === 'note' && k === 'body' ? null : h('h2', {}, f.label), value(p, f, o.fields[k]))),
@@ -2116,7 +2205,7 @@ function chooseType(p, types) {
     ),
   );
 }
-async function edit(p, type, o, def, initial = {}) {
+async function edit(p, type, o, def, initial = {}, sourceId) {
   try {
     def ??= await schema(p, type);
   } catch (e) {
@@ -2125,7 +2214,7 @@ async function edit(p, type, o, def, initial = {}) {
   }
   const mobileTask = !desktop.matches && !o && type === 'task';
   const quick = !o && (desktop.matches || mobileTask);
-  const key = `draft:${p.id}:${o?.id ?? type}`,
+  const key = `draft:${p.id}:${o?.id ?? type}${sourceId?':'+sourceId:''}`,
     saved = JSON.parse(sessionStorage.getItem(key) ?? 'null'),
     draft = saved && Object.keys(saved.values).length ? saved : null,
     base = { title: o?.title ?? '', ...(o?.fields ?? {}) },
@@ -2237,6 +2326,7 @@ async function edit(p, type, o, def, initial = {}) {
     error,
     submit,
   );
+  if(sourceId)form.prepend(h('p',{class:'meta'},'Проверьте текст перед сохранением. Запись и исходная задача войдут в общий контекст всех нод.'));
   async function send() {
     error.textContent = '';
     const { title, ...rest } = changed();
@@ -2254,7 +2344,7 @@ async function edit(p, type, o, def, initial = {}) {
         }
       : {
           op: 'create',
-          object: { type, title: title ?? '', fields: Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null)) },
+          object: { type, title: title ?? '', ...(sourceId ? {links:[{relation:'context',toId:sourceId}]} : {}), fields: Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null)) },
         };
     const r = await mutate(p, op, requestKey(op));
     sessionStorage.removeItem(key);
@@ -2312,7 +2402,7 @@ async function edit(p, type, o, def, initial = {}) {
       } else if (k === 'title' || (!mobileTask && k === main)) {
         c.placeholder = k === 'title' ? 'Название' : fields[k].label;
         c.setAttribute('aria-label', fields[k].label);
-        c.style.cssText = 'background:#f6f6f6;border:0;border-radius:20px;padding:12px 18px';
+        c.style.cssText = 'background:var(--bg);border:0;border-radius:20px;padding:12px 18px';
         if (k === main) c.style.minHeight = '96px';
         row.replaceChildren(c, disputes[k]);
       } else if (!fields[k].required || c.value) {

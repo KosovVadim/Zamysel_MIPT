@@ -117,3 +117,64 @@
   .job-line .badge { justify-self:end; }
   .sheet.menu { max-height:calc(var(--vh, 100dvh) - 4rem); overflow-y:auto; }
 }
+
+/* Состояние профиля и состояние запущенного процесса показываем раздельно. */
+.fleet { container-type:inline-size; }
+.fleet .panel { border-radius:var(--r-m); }
+.fleet .machine-icon { border-color:var(--line); }
+.fleet .node-line.titles, .fleet .node-line:not(.titles):hover, .fleet .job-line:hover { background:var(--bg); }
+.fleet .node-line .tool-tags span { background:var(--fill); color:var(--ink); }
+.fleet .worker-link { display:grid; justify-items:start; gap:3px; padding:3px 0; border:0; background:none; text-align:left; min-height:44px; border-radius:8px; }
+.worker-link > :last-child { font-size:.75rem; color:var(--muted); padding-inline:8px; }
+.worker-link:hover > :last-child { text-decoration:underline; }
+.worker-link .badge { max-width:100%; overflow-wrap:normal; }
+.worker-link .paused:last-child { color:var(--amber); }
+.worker-info, .worker-wizard, .worker-mcp { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; }
+.worker-info { gap:6px; font-size:.91rem; }
+.worker-info .meta, .worker-wizard .meta, .worker-mcp .meta { font-size:.86rem; line-height:1.5; color:var(--muted); }
+.worker-status { display:flex; align-items:center; gap:8px; padding:14px; border-radius:var(--r-m); background:var(--bg); }
+.worker-status .worker-info { flex:1; }
+.worker-status .btn { flex:none; width:44px; height:44px; padding:0; color:var(--blue); }
+.worker-title { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.worker-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr)); gap:10px; }
+.worker-wizard .form { gap:12px; }
+.worker-wizard .input { min-width:0; }
+.worker-wizard :is(.form,.worker-options, label, .worker-cmd) > * { min-width:0; }
+textarea.worker-file { font: .78rem/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; height:15rem; }
+.context-memory { max-height:12rem; overflow:auto; padding:12px; background:var(--bg); border-radius:var(--r-s); }
+.worker-cmd { display:grid; grid-template-columns:minmax(0,1fr) 48px; align-items:center; gap:6px; }
+.worker-cmd input { font: .84rem var(--mono); }
+.worker-cmd .btn { min-height:48px; padding:0; }
+.worker-mcp { display:block; font-size:.91rem; }
+.worker-mcp summary { display:flex; align-items:center; min-height:44px; cursor:pointer; font-weight:600; }
+.worker-mcp summary::-webkit-details-marker { display:none; }
+.worker-mcp summary::before { content:''; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; flex:none; margin:0 12px 0 3px; transform:rotate(-45deg); }
+.worker-mcp[open] summary::before { transform:rotate(45deg); }
+.worker-mcp code { display:block; background:var(--bg); padding:12px; border-radius:var(--r-s); }
+.worker-mcp .meta { margin-bottom:10px; }
+
+/* На ноутбуке таблица делит экран с панелью проектов. Ориентируемся на реальную ширину. */
+@media (min-width:62rem) {
+  .fleet .node-line { grid-template-columns:minmax(0,2fr) minmax(110px,1fr) minmax(0,1.1fr) minmax(0,1.5fr) minmax(78px,.8fr) minmax(78px,.9fr) 110px; gap:10px; }
+  .fleet .node-line:not(.titles) .machine::before, .fleet .node-line:not(.titles) .machine::after { background:var(--line); }
+  @container (max-width:950px) {
+    .fleet .node-line { grid-template-columns:minmax(0,2fr) 112px minmax(0,1.1fr) 76px 76px 108px; gap:6px; padding-inline:12px; }
+    .fleet .node-line > :nth-child(4) { display:none; }
+    .fleet .fleet-bottom { grid-template-columns:minmax(0,1fr); gap:14px; }
+    .fleet .fleet-side { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+  }
+  @container (max-width:720px) {
+    .fleet .node-line { grid-template-columns:minmax(0,2fr) 106px 76px 76px 108px; }
+    .fleet .node-line > :nth-child(3) { display:none; }
+  }
+}
+@media (max-width:61.99rem) {
+  .fleet .worker-link { justify-self:end; justify-items:end; max-width:37vw; }
+  .fleet .worker-link .badge { text-align:right; }
+  .fleet .worker-link > :last-child { text-align:right; }
+  .fleet .node-line .compact { max-width:36vw; }
+}
+@media (max-width:30rem) {
+  .worker-cmd input { font-size:.76rem; }
+  .worker-wizard textarea.worker-file { font-size:.76rem; }
+}

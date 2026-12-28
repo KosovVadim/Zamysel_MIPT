@@ -3,7 +3,7 @@ main{width:min(1120px,93%);margin:0 auto 52px}
 header,.intro,.line,header a,nav,form,#examples,#links{display:flex;align-items:center;gap:12px}
 header,.intro,nav,.line{justify-content:space-between}
 header{height:74px;border-bottom:1px solid var(--line);font-size:15px}
-header a:first-child{color:var(--ink);font-weight:800;font-size:18px}
+header>a:first-child{color:var(--ink);font-weight:800;font-size:18px}
 a{color:var(--accent);text-decoration:none}
 .intro{margin:28px 0 20px;flex-wrap:wrap}
 h1{font-size:clamp(26px,4vw,36px);letter-spacing:-.04em}
@@ -33,7 +33,7 @@ summary{font-weight:700;cursor:pointer}
 details p{background:var(--fill);padding:14px;border-radius:10px;margin:10px 0;white-space:pre-wrap}
 meter{width:100%;height:13px;display:block;margin:6px 0;accent-color:var(--accent)}
 #error{color:var(--danger);margin-top:8px}
-@media(max-width:780px){section{grid-template-columns:1fr}nav,article{padding:16px}nav b{display:none}header a:first-child{font-size:14px}header{font-size:13px}.intro{margin-top:14px}nav{display:grid;grid-template-columns:1fr 1fr;gap:14px}}
+@media(max-width:780px){section{grid-template-columns:1fr}nav,article{padding:16px}nav b{display:none}header>a:first-child{font-size:14px}header{font-size:13px}.intro{margin-top:14px}nav{display:grid;grid-template-columns:1fr 1fr;gap:14px}}
 
 dialog{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:24px;width:min(620px,96%);max-height:88dvh;overflow:auto}
 dialog::backdrop{background:rgb(0 0 0 / .65)}
@@ -75,6 +75,86 @@ dialog p,dialog h2{margin:12px 0}
   .intro{min-width:0}
   dialog{padding:16px}
   #ingest{padding:14px}
-  header a:first-child{gap:6px}
+  header>a:first-child{gap:6px}
 }
 #examples[hidden]{display:none}
+
+.chatTools,.answerTools,#reply,#signal {display:flex;align-items:center;gap:12px}
+#signal {font-size:14px;color:var(--muted);gap:7px;white-space:nowrap}
+#signal::before {content:'';height:8px;width:8px;border-radius:50%;background:currentColor}
+#signal:is([data-state=idle],[data-state=busy]) {color:var(--green)}
+#signal[data-state=error],#status[data-state=blocked],.stale {color:var(--danger)}
+#status[data-state=todo],#status[data-state=doing] {color:var(--blue)}
+#project {font-weight:700}
+.pickerLabel {display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:var(--muted);min-width:0}
+.pickerLabel select {color:var(--ink);font-weight:500;min-width:0;flex:1;background:var(--surface);min-height:44px}
+.library .pickerLabel {margin-left:auto}
+.library select {width:min(360px,34vw)}
+.intro {margin-bottom:14px}
+#name {color:var(--accent);font-weight:700}
+.library>button {min-height:44px;font-size:15px}
+#addNote {background:var(--action);color:var(--on-action);border:0}
+#showGraph {background:var(--surface);font-weight:650}
+#flow {padding:16px 24px;border-radius:18px}
+#flow b {color:var(--muted);font-weight:400}
+#flow div {min-width:0}
+#flow strong {font-size:15px}
+#flow small {font-size:13px;font-variant-numeric:tabular-nums}
+#parent {margin-bottom:10px;text-align:right;font-size:14px}
+#parent button {color:var(--accent);border:0;background:transparent;padding:4px;text-align:left}
+.bubble {font-weight:600}
+#links {font-size:13px}
+#answer .citation {display:inline;color:var(--accent);font-size:.87em;font-weight:750;background:none;border:0;padding:2px;vertical-align:baseline}
+.answerTools {flex-wrap:wrap;margin:15px 0;gap:6px}
+.answerTools:has(button[hidden]+button[hidden]) {display:none}
+.answerTools button {font-size:14px;font-weight:650;padding:9px 13px;background:var(--surface)}
+#continue {background:var(--tint);color:var(--accent);border-color:transparent}
+#reply {font-size:14px;border-left:3px solid var(--accent);padding:4px 10px 4px 14px;justify-content:space-between;color:var(--accent)}
+#reply button {font-size:22px;line-height:1;border:0}
+.conversation form {margin-top:16px;align-items:flex-end}
+.conversation form textarea {line-height:1.55;min-height:60px;padding:4px}
+#examples button {font-size:13px;border-radius:14px;padding:8px 11px;background:transparent;color:var(--muted)}
+#examples button:hover,.answerTools button:hover {background:var(--fill);color:var(--ink)}
+.context h2 {margin:0}
+#count:not(:empty) {display:grid;place-items:center;min-width:30px;height:30px;border-radius:12px;background:var(--tint);color:var(--accent)}
+#ranking {margin:10px 0 18px}
+#sources summary {font-size:16px;margin:0 0 6px}
+#sources details {margin:10px 0 16px}
+#sources p {line-height:1.65}
+#sources small {display:block}
+#models {font-size:13px;overflow-wrap:anywhere}
+@media(max-width:850px) {
+  .intro .pickerLabel,.library .pickerLabel {width:100%;margin:0;justify-content:space-between}
+  .library .pickerLabel select,.intro .pickerLabel select {width:0;max-width:100%}
+  .chatTools {gap:8px}
+}
+@media(max-width:680px) {
+  header {height:auto;padding:14px 0;gap:10px;display:grid;grid-template-columns:1fr auto}
+  .chatTools {display:contents}
+  #theme {grid-column:2;grid-row:1;justify-self:end}
+  #project {justify-self:end}
+  #signal {font-size:13px}
+  .library {display:grid;grid-template-columns:auto auto;gap:8px}
+  .library .pickerLabel {grid-column:1/-1}
+  .library>button {padding:9px 7px;font-size:14px}
+  #flow {display:flex;flex-wrap:nowrap;gap:10px;padding:13px 15px}
+  #flow div:nth-child(1),#flow div:nth-child(3) {display:none}
+  #flow small {font-size:12px}
+  #answer {font-size:16px}
+  .bubble {max-width:100%;font-size:15px;margin-bottom:16px}
+  .answerTools button {flex-grow:1;min-height:44px}
+  .pickerLabel {font-size:13px}
+  .pickerLabel select {padding:8px;font-size:14px}
+}
+@media(max-width:378px) {
+  header a:first-child {font-size:12px}
+  .pickerLabel {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+  .library .pickerLabel select,.intro .pickerLabel select {width:100%}
+  #flow div:nth-child(5) {display:none}
+}
+
+@media(min-width:851px) {
+  .intro .pickerLabel {margin-left:auto;max-width:52%;white-space:nowrap}
+  .intro #history {width:min(360px,34vw)}
+}
+#links {display:block}

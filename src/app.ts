@@ -10,10 +10,10 @@ import { endpoints, Fault, LIMITS, notFound, type Endpoint, type EndpointKey } f
 import type { Database } from './db.ts';
 import type { Embedder } from './embeddings.ts';
 import { Files } from './files.ts';
-import { chat } from './infobot.ts';
+import { chat, chatScope, infobotConfig } from './infobot.ts';
 import { Graph } from './graph.ts';
 import { createMcp } from './mcp.ts';
-import { nodeList, queue, nodeContext } from './nodes.ts';
+import { nodeList, queue, nodeContext, heartbeat, nodeStatus } from './nodes.ts';
 import { OAuth } from './oauth.ts';
 import { Search } from './search.ts';
 import { SocialSignIn, socialProviders, type SocialSignInConfig } from './social-sign-in.ts';
@@ -42,6 +42,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     return p;
   };
 
+  const bot = infobotConfig();
   const handlers: Record<EndpointKey, (c: Call) => Promise<unknown>> = {
     'GET /auth/providers': async () => ({ providers: social.enabled() }),
     'POST /auth/signup': async ({ b, ip, setCookie }) => {
@@ -60,7 +61,10 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /projects/{projectId}/revoke-shared': c => access.revokeShared(c.ctx,c.p.projectId),
     'GET /projects': c => access.listProjects(c.ctx.userId, c.q.cursor, c.q.limit),
     'POST /projects': c => createProject(c.ctx, c.b),
-    'GET /projects/{projectId}/manifest': c => graph.manifest(c.ctx, c.p.projectId),
+    'GET /projects/{projectId}/manifest': async c => {
+      const m = await graph.manifest(c.ctx, c.p.projectId);
+      return m.projectId === bot.projectId ? { ...m, infobotNodeId: bot.nodeId } : m;
+    },
     'GET /projects/{projectId}/graph': c => graph.map(c.ctx, c.p.projectId),
     'GET /projects/{projectId}/schema/{type}': c => graph.schema(c.ctx, c.p.projectId, c.p.type),
     'PUT /projects/{projectId}/schema/{type}': c => graph.extendSchema(c.ctx, c.p.projectId, c.p.type, c.b),
@@ -73,9 +77,19 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /invites/accept': c => access.acceptInvite(c.ctx, c.b.token),
     'POST /query': c => c.b.mode === 'search' ? search.search(c.ctx, c.b) : graph.list(c.ctx, c.b),
     'GET /projects/{projectId}/nodes': c => nodeList(o.db, c.ctx, c.p.projectId, c.q),
+    'GET /projects/{projectId}/nodes/{id}/status': c => nodeStatus(o.db, c.ctx, c.p.projectId, c.p.id),
+    'POST /projects/{projectId}/nodes/{id}/heartbeat': c => {
+      rate('heartbeat:' + c.ctx.userId, 120, 60);
+      return heartbeat(o.db, c.ctx, c.p.projectId, c.p.id, c.b);
+    },
     'GET /projects/{projectId}/queue': c => queue(o.db, c.ctx, c.p.projectId, c.q),
     'GET /projects/{projectId}/nodes/{id}/context': c => nodeContext(o.db, c.ctx, c.p.projectId, c.p.id, c.q),
-    'GET /projects/{projectId}/objects/{id}': c => graph.get(c.ctx, c.p.projectId, c.p.id),
+    'GET /projects/{projectId}/objects/{id}': async c => {
+      const item = await graph.get(c.ctx, c.p.projectId, c.p.id);
+      if (item.projectId === bot.projectId && item.type === 'task' && item.fields.description === 'Инфобот · RAG')
+        return { ...item, chatScope: await chatScope(o.db,item.id) };
+      return item;
+    },
     'POST /projects/{projectId}/mutations': c => graph.mutate(c.ctx, c.p.projectId, c.b.operations, c.traceId),
     'POST /projects/{projectId}/sync': c => graph.sync(c.ctx, c.p.projectId, c.b.cursor, c.b.filters, c.b.limit),
     'GET /projects/{projectId}/activity': c => graph.activity(c.ctx, c.p.projectId, c.q.cursor, c.q.objectId, c.q.limit),
@@ -234,10 +248,10 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         sameOrigin(request);
         rate('bot-read:'+meta.ip, 150, 60);
         const body = await json(request, 30000);
-        if (body?.question !== undefined || body?.material !== undefined) {
+        if (body?.question !== undefined || body?.material !== undefined || body?.reindexId !== undefined) {
           rate('bot-ask:'+meta.ip, 6, 60);
           rate('bot-queue', 30, 600);
-          if (body.material !== undefined) rate('bot-material', 10, 600);
+          if (body.material !== undefined || body.reindexId !== undefined) rate('bot-material', 10, 600);
         }
         const data = await chat(o.db, graph, request.headers.get('X-Chat-Key') ?? '', () => access.sessionUser(cookie(request)), body, meta.traceId);
         response = Response.json(data, { headers: { ...SECURITY, 'Cache-Control':'no-store' } });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { chat } from '../src/infobot.ts';
+import { chat, chatScope, infobotConfig } from '../src/infobot.ts';
 import { sha } from '../src/access.ts';
 import { setup } from './helpers.ts';
 
@@ -67,7 +67,37 @@ test('Чат Nano: доступ, повтор отправки, выдача п�
     assert.ok(card.links.some(link=>link.relation==='about'&&link.toId===job.materialId));
     assert.doesNotMatch(JSON.stringify(map),/ОтветОтвет|Проверяет Анна|Чат · /);
     await assert.rejects(t.graph.map(t.stranger,t.projectId));
+    const followup = {requestId:randomUUID(),previousId:task.id,question:'Когда?',materialId:job.materialId};
+    await assert.rejects(ask(token,{...followup,materialId:undefined}));
+    await assert.rejects(ask(token,{...followup,materialId:rules.objectId}));
+    await assert.rejects(ask(token,{...followup,previousId:job.id}));
+    await assert.rejects(ask(token,{...followup,previousId:randomUUID()}));
+    const reply = await ask(token,followup);
+    assert.equal(reply.submitted,(await ask(token,followup)).submitted);
+    assert.deepEqual(await chatScope(t.db,reply.submitted!),{materialId:job.materialId,previousId:task.id});
+    assert.ok(reply.tasks[0].links.some((l:{relation:string})=>l.relation==='mentions'));
+    assert.equal(reply.notes?.length,2);
+    assert.equal(reply.worker,null);
+    assert.equal(reply.active,true);
+    const refresh = {requestId:randomUUID(),reindexId:job.materialId};
+    await assert.rejects(ask(token,{...refresh,reindexId:node.objectId}));
+    const updated = await ask(token,refresh);
+    assert.equal(updated.indexes?.length,2);
+    assert.equal(updated.indexes?.[0].materialId,job.materialId);
+    assert.equal(updated.indexes?.[0].status,'todo');
+    assert.equal(updated.notes?.length,2);
+    assert.equal((await ask(token,refresh)).submitted,updated.submitted);
+    await t.ok(t.anna,{op:'unlink',objectId:task.id,baseVersion:4,relation:'about',toId:job.materialId});
+    await assert.rejects(ask(token,{...followup,requestId:randomUUID(),materialId:undefined}));
+    assert.equal((await chatScope(t.db,task.id)).materialId,job.materialId);
     await t.ok(t.anna,{op:'patch',objectId:node.objectId,baseVersion:2,patch:{fields:{memory:'Ссылка отозвана'}}});
     await assert.rejects(ask(token));
   }finally{await t.close()}
+});
+
+test('Настройка чата не допускает частичную пару ID или невалидный хеш',()=>{
+  const projectId = randomUUID(), nodeId = randomUUID();
+  assert.throws(()=>infobotConfig({INFOBOT_NODE_ID:nodeId}),/вместе/);
+  assert.throws(()=>infobotConfig({INFOBOT_GUEST_HASH:'token'}),/SHA-256/);
+  assert.deepEqual(infobotConfig({INFOBOT_NODE_ID:nodeId,INFOBOT_PROJECT_ID:projectId.toUpperCase()}),{projectId,nodeId});
 });

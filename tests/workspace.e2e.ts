@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { serve } from '@hono/node-server';
+import { chromium, webkit } from 'playwright';
+import { createApp, type App } from '../src/app.ts';
+import { sha } from '../src/access.ts';
+import { chat } from '../src/infobot.ts';
+import { heartbeat } from '../src/nodes.ts';
+import { setup } from './helpers.ts';
+
+test('Инфобот, темы, цитаты, уточнение, общий контекст и канбан', async t => {
+  const h = await setup();
+  t.after(h.close);
+  const guest = randomUUID();
+  const nodeId = (await h.create(h.anna,'node','Nano',{memory:'Не выдавать гостям'})).objectId;
+  const noteId = (await h.create(h.anna,'note','Регламент',{body:'Проверяет Анна.'})).objectId;
+  const config = { INFOBOT_PROJECT_ID:h.projectId, INFOBOT_NODE_ID:nodeId, INFOBOT_GUEST_HASH:sha(guest) };
+  for (const [k,v] of Object.entries(config)) {
+    const old = process.env[k];
+    process.env[k] = v;
+    t.after(() => { if(old===undefined)delete process.env[k]; else process.env[k]=old; });
+  }
+  await heartbeat(h.db,h.boris,h.projectId,nodeId,{kind:'nano',state:'idle'});
+  const initial = await chat(h.db,h.graph,guest,async()=>h.stranger.userId,
+    {requestId:randomUUID(),question:'Кто проверяет?',materialId:noteId},'test');
+  const objectId = initial.submitted!;
+  const op = {op:'work',objectId,nodeId};
+  const started = await h.ok(h.boris,{...op,status:'doing',baseVersion:2});
+  const result = JSON.stringify({answer:'Проверяет Анна. [1]',indexed:1,engine:'E5',model:'Тест',
+    sources:[{id:noteId,title:'Регламент',version:1,part:1,body:'Проверяет Анна.',cosine:.92}]});
+  await h.ok(h.boris,{...op,status:'done',baseVersion:started.version,result});
+  let app:App;
+  const server = serve({fetch:(r:Request)=>app.fetch(r),port:0,hostname:'127.0.0.1'});
+  if(!server.listening)await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>{if('closeAllConnections' in server)server.closeAllConnections();server.close()});
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const origin = 'http://127.0.0.1:'+addr.port;
+  app = await createApp({db:h.db,publicUrl:origin,secret:'test',filesDir:h.files.dir,embedder:null});
+  t.after(()=>app.files.stop());
+  const browser = await (process.env.UI_BROWSER==='webkit'?webkit:chromium).launch();
+  try {
+    const page = await browser.newPage({ viewport:{width:320,height:740},colorScheme:'dark',locale:'ru-RU' });
+    page.setDefaultTimeout(10000);
+    const errors:string[] = [];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(origin+'/infobot.html#'+guest);
+    await page.getByText('Nano на связи').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+    await page.getByLabel('Тема оформления').selectOption('sage');
+    await page.reload();
+    await page.locator('#continue').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-theme'),'sage');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.getByLabel('Открыть источник 1').press('Enter');
+    assert.ok(await page.locator('#sources details').evaluate((el:any)=>el.open));
+    assert.equal(await page.locator('#sources a').count(),0);
+    await page.locator('#showGraph').press('Enter');
+    await page.locator('#graph .graph-node').first().waitFor();
+    await page.locator('#closeGraph').press('Enter');
+    await page.locator('#continue').press('Enter');
+    assert.equal(await page.locator('#focusNote').inputValue(),noteId);
+    await page.getByLabel('Вопрос по проекту').fill('А когда?');
+    await page.getByLabel('Вопрос по проекту').press('Enter');
+    await page.getByText('А когда?',{exact:true}).waitFor();
+    assert.match(await page.locator('#parent').innerText(),/Кто проверяет/);
+    const followup = await h.graph.get(h.anna,h.projectId,await page.locator('#history').inputValue());
+    assert.ok(followup.links.some(l=>l.toId===objectId&&l.relation==='mentions'));
+    assert.ok(followup.links.some(l=>l.toId===noteId&&l.relation==='about'));
+    await page.context().addCookies([{url:origin,name:'zamysel_session',value:await app.access.openSession(h.anna.userId)}]);
+    await page.setViewportSize({width:1280,height:840});
+    await page.goto(origin+'/#/p/'+h.projectId);
+    const shortcuts = page.locator('.project-shortcuts');
+    await shortcuts.getByText('Канбан').press('Enter');
+    await page.getByLabel('Статус · А когда?').selectOption('blocked');
+    await page.locator('.board section[aria-label="Есть препятствие"] a').waitFor();
+    assert.equal((await h.graph.get(h.anna,h.projectId,followup.id)).fields.status,'blocked');
+    await page.locator('.board a').filter({hasText:'Кто проверяет?'}).press('Enter');
+    await page.getByText('В память проекта',{exact:true}).press('Enter');
+    const form = page.locator('.sheet form');
+    assert.match(await form.locator('[name=body]').inputValue(),/Регламент · v1/);
+    await form.getByText('Создать',{exact:true}).press('Enter');
+    await form.waitFor({state:'detached'});
+    await page.goBack();
+    await shortcuts.getByText('Память').press('Enter');
+    await page.locator('.memory-block a').filter({hasText:'Кто проверяет?'}).waitFor();
+    const material = (await h.graph.list(h.anna,{mode:'list',projectId:h.projectId,filters:{types:['shared_context']}})).items[0];
+    assert.ok((await h.graph.get(h.anna,h.projectId,material.id)).links.some(l=>l.toId===objectId&&l.relation==='context'));
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+});

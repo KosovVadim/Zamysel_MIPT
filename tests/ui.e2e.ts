@@ -214,7 +214,10 @@ describe('интерфейс', { concurrency: 4 }, () => {
       await page.click('.found .row:has-text("Мария Орлова")'); await page.waitForSelector('.card h1'); await sound(page, 'карточка'); await back(page); assert.ok(await page.isVisible('.found .row'), 'сначала закрылась карточка');
       await page.click('[aria-label="Очистить поиск"]');await page.waitForSelector('.found',{state:'hidden'});await page.waitForSelector('.records');
 
-      await page.click('[aria-label="Меню проекта"]');await page.waitForTimeout(450);await page.click('[aria-label="История проекта"]'); await page.waitForSelector('.log .row'); await page.waitForTimeout(300);
+      await page.click('[aria-label="Меню проекта"]');await page.waitForTimeout(450);await page.click('[aria-label="История проекта"]'); await page.waitForSelector('.log .row');
+      await page.locator('.sheet:has(.log)').evaluate(async sheet => {
+        await Promise.all(sheet.getAnimations().map(animation => animation.finished));
+      });
       assert.ok(await page.$eval('.sheet', e => { const r = e.getBoundingClientRect(); return Math.abs(r.bottom - innerHeight) < 20 && r.top > 0; }), 'история снизу поверх экрана'); await sound(page, 'история');
       await page.click('.log a.row'); await page.waitForSelector('.card h1'); await back(page); assert.ok(await page.isVisible('.log'), 'назад в историю'); await back(page); assert.equal(await page.$('.log'), null); assert.ok(await page.isVisible('.records'));
       await page.click('.records .row'); await page.waitForSelector('.choices'); await page.click('[aria-label=Изменить]'); await page.waitForSelector('form.column'); await sound(page, 'форма');

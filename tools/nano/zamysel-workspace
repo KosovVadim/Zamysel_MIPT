@@ -1,0 +1,41 @@
+#!/bin/sh /etc/rc.common
+# The existing zamysel-nano service owns the two model processes.
+START=99
+STOP=9
+USE_PROCD=1
+base=/opt/zamysel/workspace
+
+instance() {
+    local name="$1" uid="$2"
+    shift 2
+    procd_open_instance "$name"
+    procd_set_param command /bin/sh -c '
+        umask 077
+        base=/opt/zamysel/workspace
+        root=/opt/deepseek-harness/alpine
+        export DATA_DIR="$base/state" STATE_DIRECTORY="$base/agent"
+        for datadir in "$root"/usr/share/icu/*; do
+            [ ! -d "$datadir" ] || export ICU_DATA="$datadir"
+        done
+        if [ "$1" = 61044 ]; then
+            for i in $(seq 1 40); do
+                curl -fs --max-time 2 http://127.0.0.1:18312/health >/dev/null && break
+                sleep 1
+            done
+        fi
+        cd "$base/current" || exit 1
+        uid="$1"
+        shift
+        exec /usr/sbin/chroot --skip-chdir --userspec="$uid:$uid" / "$root/lib/ld-musl-aarch64.so.1" \
+            --library-path "$root/lib:$root/usr/lib" "$root/usr/bin/node" --no-warnings "$@"
+    ' nano "$uid" "$@"
+    procd_set_param respawn 3600 10 5
+    procd_set_param term_timeout 15
+    procd_set_param stderr 1
+    procd_close_instance
+}
+start_service() {
+    instance web 61044 --env-file="$base/state/server.env" src/server.ts
+    instance agent 61045 tools/nano/agent.mjs
+    instance editor 61046 --env-file="$base/editor/worker.env" scripts/worker.ts --watch
+}

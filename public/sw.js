@@ -2,6 +2,11 @@
 const assets = [
   '/',
   '/app.js',
+  '/theme.js',
+  '/themes.css',
+  '/infobot.html',
+  '/infobot.css',
+  '/infobot.js',
   '/welcome.js',
   '/invite-motion.js',
   '/welcome.css',

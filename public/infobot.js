@@ -1,52 +1,140 @@
-import { api, h } from '/ui.js'
+import { api, appearance, copy, h, toast } from '/ui.js'
 import { evidence, knowledgeGraph, readAnswer } from '/knowledge.js'
 
 const el=id=>document.getElementById(id)
 const key=location.hash.slice(1)
+el('theme').append(appearance())
 const form=document.querySelector('article form')
 const field=form.querySelector('textarea')
 const submit=form.querySelector('button')
 const history=el('history')
-let data, timer, sending=false, selected, retry
+let data, timer, sending=false, selected, retry, replyTo, retryIndex, rendered
 const statuses={todo:'В очереди',doing:'В работе',blocked:'Остановлено',done:'Готово'}
 const date=value=>new Date(value).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+function connection() {
+  const w=data.worker, s=el('signal')
+  s.dataset.state=!data.active?'paused':w?.online?w.state:'offline'
+  s.textContent=!data.active?'Nano на паузе':!w?'Нет сигнала Nano':!w.online?'Nano вне сети':
+    ({idle:'Nano на связи',busy:'Nano в работе',stopped:'Nano остановлен',error:'Ошибка Nano'})[w.state]
+  s.title=w?'Последний сигнал · '+date(w.seenAt):'Исполнитель ещё не прислал статус'
+}
+const focused=t=>t?.links?.find(l=>l.relation==='about' && l.type==='note')
+function parentLink(task) {
+  const link=task.links?.find(l=>l.relation==='mentions')
+  const box=el('parent')
+  box.hidden=!link
+  box.replaceChildren()
+  if(!link)return
+  const label='В ответ на «'+link.title+'»'
+  const parent=data.tasks.find(t=>t.id===link.toId)
+  box.append(parent?h('button',{onclick:()=>pick(parent.id)},label):label)
+}
+function reply(task) {
+  replyTo=task?.id
+  const box=el('reply')
+  box.hidden=!task
+  box.querySelector('span').textContent=task?'Уточнение к вопросу «'+task.title+'». Учту до трёх вопросов этой ветки.':''
+  if(task){
+    focusNote.value=focused(task)?.toId||''
+    watched=focusNote.value
+    indexing()
+    field.focus()
+  }
+}
+el('reply').querySelector('button').onclick=()=>{reply();indexing();field.focus()}
+function pick(id) {
+  reply()
+  selected=id
+  draw()
+  indexing()
+}
 function draw(){
-  el('full').href='/#/p/'+data.projectId
+  connection()
+  const base='/#/p/'+data.projectId
+  el('full').href=base
+  el('project').textContent='Обзор проекта →'
   const task=data.tasks.find(t=>t.id===selected)||data.tasks[0]
+  history.disabled=!task
+  el('question').hidden=!task
+  el('flow').hidden=!task
   if(!task){
     el('answer').textContent='Задайте первый вопрос по проекту.'
+    el('ranking').textContent='Выберите заметку или задайте вопрос по всему проекту.'
+    for(const id of ['parent','copy','continue'])el(id).hidden=true
+    for(const id of ['links','status','sources','models','count'])el(id).replaceChildren()
+    rendered=null
     return
   }
   selected=task.id
   history.value=selected
+  const stamp=JSON.stringify([task.id,task.status,task.updated,task.links,data.notes.map(n=>[n.id,n.version])])
+  if(rendered===stamp)return
+  rendered=stamp
   const report=readAnswer(task)
-  const base='/#/p/'+data.projectId
-  el('full').href=base
-  el('project').textContent='Обзор проекта →'
+  parentLink(task)
   el('question').textContent=task.title
   el('status').textContent=statuses[task.status]
-  el('answer').textContent=report?.answer||task.result||(task.status==='doing'?'Nano подбирает фрагменты и формирует ответ…':'Задача назначена ноде Nano. Жду начала работы…')
-  el('links').replaceChildren(date(task.created),'·',key?'Задача #'+task.id.slice(0,8):h('a',{href:base+'/o/'+task.id,target:'_blank',rel:'noopener'},'Задача #'+task.id.slice(0,8)+' ↗'))
+  el('status').dataset.state=task.status
+  el('answer').textContent=report?.answer||(running(task)?(task.status==='doing'?'Nano подбирает фрагменты и формирует ответ…':'Вопрос ждёт обработки на Nano.'):(task.result||'Нет ответа'))
+  const taskLabel='Задача #'+task.id.slice(0,8)
+  const scope=focused(task)?.title||'Весь проект'
+  el('links').replaceChildren(date(task.created),' · ',key?taskLabel:h('a',{href:base+'/o/'+task.id,target:'_blank',rel:'noopener'},taskLabel+' ↗'),' · ',scope)
+  el('continue').hidden=!report || (!!focused(task) && !data.notes.some(n=>n.id===focused(task).toId))
+  el('continue').onclick=()=>reply(task)
+  el('copy').hidden=!report
+  el('copy').onclick=async()=>{
+    const refs=report.sources.map((s,i)=>'['+(i+1)+'] '+s.title+' · v'+s.version+(!key && validId(s.id)?' · '+location.origin+base+'/o/'+s.id:''))
+    toast(await copy([task.title,report.answer,...refs].join('\n'))?'Ответ и источники скопированы':'Выделите ответ для копирования')
+  }
   el('flow').replaceChildren()
-  const steps=[['Чат','Вопрос принят'],['Задача','#'+task.id.slice(0,8)],['Nano',task.status==='todo'?'Назначено':'Обработка'],['Поиск',report?report.sources.length+' из '+report.indexed+' фрагментов':'E5 · SQLite'],['Ответ',statuses[task.status]]]
+  const steps=[['Чат','Вопрос принят'],['Задача','#'+task.id.slice(0,8)],['Nano',task.status==='todo'?'Назначено':task.status==='done'?'Завершено':statuses[task.status]],['Поиск',report?report.sources.length+' из '+report.indexed+' фрагментов':'E5 · SQLite'],['Ответ',statuses[task.status]]]
   steps.forEach(([title,value],i)=>{
     if(i)el('flow').append(h('b',{},'→'))
     el('flow').append(h('div',{},h(i<2||report||i===2&&task.status==='doing'?'strong':'span',{},title),h('small',{},value)))
   })
   el('sources').replaceChildren()
-  el('ranking').textContent=report?'Сходство вопроса с фрагментами по смыслу. Выбор также учитывает совпадения слов.':'Здесь появятся фрагменты, которые Nano передаст модели.'
+  el('count').textContent=report?String(report.sources.length):''
+  const note=report?.mode==='insufficient'?'Попробуйте уточнить вопрос или добавить недостающие данные.':
+    report?.mode==='calculation'?'Расчёт выполнен по значениям из указанных материалов.':
+    'Сходство с вопросом помогает выбрать фрагменты. Оно не оценивает достоверность ответа.'
+  el('ranking').textContent=report?note+(report.omitted?' Из-за лимита пропущено фрагментов: '+report.omitted+'.':''):
+    'Здесь появятся фрагменты, которые Nano выберет для ответа.'
   for(const [i,s] of (report?.sources||[]).entries()){
-    el('sources').append(h('details',{open:i===0},
-      h('summary',{},s.title),h('small',{},'Версия '+s.version+' · Косинусное сходство '+s.cosine),
-      h('meter',{min:0,max:1,value:Math.max(0,s.cosine)}),h('p',{},s.body),
-      !key&&h('a',{href:base+'/o/'+s.id,target:'_blank',rel:'noopener'},'Документ в проекте ↗')))
+    const current=data.notes.find(n=>n.id===s.id)
+    const details=h('details',{open:i===0},
+      h('summary',{},'['+(i+1)+'] '+s.title),h('small',{},'Версия '+s.version+(s.part?' · Фрагмент '+s.part:'')+(Number.isFinite(s.cosine)?' · Сходство '+s.cosine.toLocaleString('ru'):'')),
+      current && current.version!==s.version && h('small',{class:'stale'},'Есть новая версия · v'+current.version),
+      Number.isFinite(s.cosine)&&h('meter',{min:0,max:1,value:Math.max(0,s.cosine)}),h('p',{},s.body),
+      !key&&validId(s.id)&&h('a',{href:base+'/o/'+s.id,target:'_blank',rel:'noopener'},'Документ в проекте ↗'))
+    el('sources').append(details)
   }
-  el('models').textContent=report?'Nano · '+report.engine+' → '+report.model+' · SQLite':''
+  if(report)el('answer').replaceChildren(...report.answer.split(/(\[\d+\])/).map(text=>{
+    const ref=/^\[(\d+)\]$/.exec(text)
+    if(!ref || !report.sources[+ref[1]-1])return text
+    const details=el('sources').children[+ref[1]-1]
+    return h('button',{class:'citation','aria-label':'Открыть источник '+ref[1],onclick:()=>{
+      details.open=true
+      details.querySelector('summary').focus()
+      details.scrollIntoView({block:'nearest'})
+    }},text)
+  }))
+  el('models').textContent=report?'Nano · '+report.engine+' · '+report.model+' · SQLite'+(report.chars?' · '+report.chars+' зн.':''):''
 }
+const validId=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/i.test(id)
 async function request(body){
   const response=await fetch('/infobot',{method:'POST',headers:{'Content-Type':'application/json','X-Chat-Key':key},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)})
   const result=await response.json()
-  if(!response.ok)throw Error(result.error.message)
+  if(!response.ok) {
+    if(response.status===401 || response.status===404 && !Object.keys(body).length) {
+      // A revoked guest link must not keep showing the previous conversation.
+      data=undefined
+      rendered=null
+      document.querySelectorAll('dialog[open]').forEach(d=>d.close())
+      document.querySelectorAll('.intro, .library, #ingest, section, #flow, #project').forEach(n=>n.hidden=true)
+      el('login').hidden=false
+    }
+    throw Error(result.error.message)
+  }
   return result
 }
 el('closeGraph').onclick=()=>el('graph').close()
@@ -82,9 +170,9 @@ el('showGraph').onclick=async()=>{
       open=id=>window.open('/#/p/'+data.projectId+'/o/'+id,'_blank','noopener')
     }
     if(!el('graph').open)return
-    graph=knowledgeGraph({items,initialId:task?.id??data.nodeId,open})
+    graph=knowledgeGraph({items,initialId:task?.id??data.nodeId,open,storageKey:key?undefined:'chat:'+data.projectId})
     body.replaceChildren(graph.root)
-    if(report)body.append(evidence(report,key?null:open))
+    if(report)body.append(evidence(report,key?null:open,task.title))
   }catch(error){body.textContent=error.message}
 }
 el('closeGraphCard').onclick=()=>el('graphCard').close()
@@ -97,12 +185,11 @@ el('project').onclick=async e=>{
     el('description').textContent=info.description
     el('node').textContent=info.node+' · '+info.purpose
     el('board').replaceChildren(...data.tasks.map(t=>h('button',{onclick:()=>{
-      selected=t.id
-      draw()
+      pick(t.id)
       el('overview').close()
     }},statuses[t.status]+' · '+t.title)))
     el('materials').replaceChildren(...info.docs.map(d=>h('details',{},h('summary',{},d.title+' · v'+d.version),h('p',{},d.body),
-      data.indexes.some(j=>j.materialId===d.id)&&h('button',{onclick:()=>{
+      d.type==='note'&&data.notes.some(n=>n.id===d.id)&&h('button',{onclick:()=>{
         el('overview').close()
         focusNote.value=d.id
         focusNote.onchange()
@@ -116,8 +203,18 @@ let retryNote, watched, ready=false,revision=0
 const running=t=>['todo','doing'].includes(t.status)
 function indexing(){
   const job=data.indexes.find(t=>t.materialId===focusNote.value)
-  el('ingest').hidden=!job
+  const note=data.notes.find(n=>n.id===focusNote.value)
+  el('ingest').hidden=!note
+  el('reindex').hidden=true
   ready=!job
+  if(note && !job) {
+    el('noteName').textContent=note.title
+    el('phase').dataset.state='unknown'
+    el('phase').textContent='Версия '+note.version
+    el('metrics').textContent='Nano прочитает текущую версию при первом вопросе.'
+    el('progress').hidden=el('askNote').hidden=true
+    el('reindex').hidden=false
+  }
   if(job){
     let info={}
     try{info=JSON.parse(job.result)||{}}catch{}
@@ -136,12 +233,14 @@ function indexing(){
       job.status==='blocked'?'Материал сохранён. Проверьте ноду в проекте.':
       job.status==='todo'?'Заметка сохранена в проекте. Жду подключения ноды.':
       job.status==='doing'?(info.total?'Записано в SQLite: '+info.completed+' из '+info.total+' фрагментов':'Nano строит векторы с помощью E5…'):
-      'Для актуальной версии выберите поиск по всему проекту.'
+      'Обновите индекс, чтобы задать вопрос по новой версии.'
     el('askNote').hidden=!ready
+    el('reindex').hidden=ready||running(job)
   }
-  field.placeholder=job?'Спросите по материалу «'+job.title+'»…':'Спросите о материалах проекта…'
-  el('examples').hidden=!!job
-  submit.disabled=sending||!ready
+  field.placeholder=note?'Спросите по материалу «'+note.title+'»…':'Спросите о материалах проекта…'
+  el('examples').hidden=!!note||!!replyTo
+  submit.disabled=sending||!ready||!data.active
+  el('reindex').disabled=el('addNote').disabled=sending||!data.active
 }
 function refresh(){
   clearTimeout(timer)
@@ -156,22 +255,31 @@ async function load(body={}){
     if(generation!==revision)return false
     data=result
     el('error').textContent=''
+    if(!el('login').hidden) {
+      document.querySelectorAll('.intro, .library, section, #project').forEach(n=>n.hidden=false)
+      el('login').hidden=true
+    }
     el('name').textContent=data.name
     if(body.question){
+      reply()
       selected=data.submitted
       field.value=''
       retry=null
     }
     const index=data.indexes.find(t=>t.id===data.submitted)
+    if(index)reply()
     const previous=index?.materialId||focusNote.value||watched
     if(!data.tasks.some(t=>t.id===selected))selected=data.tasks[0]?.id
     history.replaceChildren(...data.tasks.map(t=>new Option(statuses[t.status]+' · '+t.title,t.id)))
-    focusNote.replaceChildren(new Option('Весь проект',''),...data.indexes.map(t=>new Option(t.title,t.materialId)))
-    if(previous&&data.indexes.some(t=>t.materialId===previous))focusNote.value=previous
+    focusNote.replaceChildren(new Option('Весь проект',''),...data.notes.map(t=>new Option(t.title,t.id)))
+    if(previous&&data.notes.some(t=>t.id===previous))focusNote.value=previous
+    else if(previous) {
+      reply()
+      el('error').textContent='Выбранный материал больше недоступен. Проверьте область поиска.'
+    }
     watched=focusNote.value
     draw()
     indexing()
-    el('addNote').disabled=false
     el('showGraph').disabled=false
     return true
   }catch(e){
@@ -180,9 +288,19 @@ async function load(body={}){
   }finally{if(generation===revision)refresh()}
 }
 focusNote.onchange=()=>{
+  reply()
   watched=focusNote.value
   indexing()
   if(ready)field.focus()
+}
+el('reindex').onclick=async()=>{
+  if(sending||!focusNote.value)return
+  sending=true
+  if(retryIndex?.reindexId!==focusNote.value)retryIndex={requestId:crypto.randomUUID(),reindexId:focusNote.value}
+  indexing()
+  if(await load(retryIndex))retryIndex=null
+  sending=false
+  if(data)indexing()
 }
 el('askNote').onclick=()=>field.focus()
 el('addNote').onclick=()=>{
@@ -213,15 +331,15 @@ noteForm.onsubmit=async e=>{
   for(const control of noteForm.elements)control.disabled=false
   if(data)indexing()
 }
-history.onchange=()=>{selected=history.value;draw()}
+history.onchange=()=>pick(history.value)
 form.onsubmit=async e=>{
   e.preventDefault()
   const question=field.value.trim()
-  if(!question||sending||!ready)return
+  if(!question||sending||!ready||!data?.active)return
   sending=true
   submit.disabled=field.disabled=true
   const materialId=focusNote.value||undefined
-  if(retry?.question!==question||retry.materialId!==materialId)retry={question,materialId,requestId:crypto.randomUUID()}
+  if(retry?.question!==question||retry.materialId!==materialId||retry.previousId!==replyTo)retry={question,materialId,previousId:replyTo,requestId:crypto.randomUUID()}
   await load(retry)
   sending=field.disabled=false
   if(data)indexing()

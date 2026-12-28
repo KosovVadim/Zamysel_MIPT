@@ -14,7 +14,7 @@
     "typecheck": "tsc",
     "test": "node --test tests/*.test.ts",
     "test:postgres": "node scripts/test-postgres.ts",
-    "test:ui": "node --test tests/ui.e2e.ts",
+    "test:ui": "node --test tests/*.e2e.ts",
     "measure": "node scripts/measure.ts",
     "check": "tsc && npm run test:ebd && npm test && npm run test:postgres && npm run test:ui",
     "migrate": "node --env-file-if-exists=.env scripts/cli.ts migrate",
@@ -25,7 +25,7 @@
     "demo:reset": "node --env-file-if-exists=.env scripts/cli.ts demo-reset",
     "import": "node --env-file-if-exists=.env scripts/cli.ts import",
     "reindex": "node --env-file-if-exists=.env scripts/cli.ts reindex",
-    "test:webkit": "UI_BROWSER=webkit node --test tests/ui.e2e.ts",
+    "test:webkit": "UI_BROWSER=webkit node --test tests/*.e2e.ts",
     "ebd": "node tools/ebd/build.ts",
     "test:ebd": "node --test tools/ebd/map.test.ts"
   },

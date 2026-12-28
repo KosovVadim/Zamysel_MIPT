@@ -135,3 +135,10 @@ export const skeleton = (n = 5, kind = 'row') => h('div', { class: `skeleton ${k
 export const notice = (title, text, ...actions) => h('div', { class: 'notice' }, h('h2', {}, title), text && h('p', {}, text), actions);
 export const failure = (e, retry) => h('div', { class: 'notice', role: 'alert' }, h('h2', {}, 'Не получилось загрузить'), h('p', {}, e.message), h('button', { type: 'button', class: 'btn', onclick: retry }, 'Повторить'));
 
+
+export function appearance() {
+  const select = h('select', {'aria-label':'Тема оформления','data-appearance':'',class:'appearance'},
+    ...Object.entries({auto:'Как в системе',light:'Светлая',dark:'Тёмная',sage:'Шалфей'}).map(([id,title])=>new Option(title,id)));
+  select.value = document.documentElement.dataset.appearance || 'auto';
+  return select;
+}

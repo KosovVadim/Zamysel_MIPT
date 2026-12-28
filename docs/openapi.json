@@ -1381,6 +1381,12 @@
         "schema": {
          "type": "object",
          "properties": {
+          "infobotNodeId": {
+           "description": "Нода Инфобота в проекте с подключённым чатом",
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 64
+          },
           "projectId": {
            "type": "string",
            "minLength": 1,
@@ -3328,7 +3334,7 @@
   },
   "/projects/{projectId}/nodes": {
    "get": {
-    "summary": "Профили нод и нагрузка",
+    "summary": "Профили нод, подключение и нагрузка",
     "parameters": [
      {
       "name": "projectId",
@@ -3440,6 +3446,56 @@
              },
              "materials": {
               "type": "number"
+             },
+             "connection": {
+              "anyOf": [
+               {
+                "type": "object",
+                "properties": {
+                 "kind": {
+                  "type": "string",
+                  "enum": [
+                   "worker",
+                   "nano"
+                  ]
+                 },
+                 "state": {
+                  "type": "string",
+                  "enum": [
+                   "idle",
+                   "busy",
+                   "error",
+                   "stopped"
+                  ]
+                 },
+                 "memberId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                 },
+                 "seenAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                 },
+                 "online": {
+                  "type": "boolean",
+                  "description": "Был сигнал за последние 90 секунд и исполнитель не остановлен"
+                 }
+                },
+                "required": [
+                 "kind",
+                 "state",
+                 "memberId",
+                 "seenAt",
+                 "online"
+                ],
+                "additionalProperties": false
+               },
+               {
+                "type": "null"
+               }
+              ]
              }
             },
             "required": [
@@ -3453,7 +3509,8 @@
              "updatedBy",
              "pending",
              "running",
-             "materials"
+             "materials",
+             "connection"
             ],
             "additionalProperties": false
            }
@@ -3474,6 +3531,266 @@
          "required": [
           "items",
           "nextCursor"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/nodes/{id}/status": {
+   "get": {
+    "summary": "Состояние профиля и последний сигнал исполнителя",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "active": {
+           "type": "boolean"
+          },
+          "connection": {
+           "anyOf": [
+            {
+             "type": "object",
+             "properties": {
+              "kind": {
+               "type": "string",
+               "enum": [
+                "worker",
+                "nano"
+               ]
+              },
+              "state": {
+               "type": "string",
+               "enum": [
+                "idle",
+                "busy",
+                "error",
+                "stopped"
+               ]
+              },
+              "memberId": {
+               "type": "string",
+               "minLength": 1,
+               "maxLength": 64
+              },
+              "seenAt": {
+               "type": "string",
+               "format": "date-time",
+               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "online": {
+               "type": "boolean",
+               "description": "Был сигнал за последние 90 секунд и исполнитель не остановлен"
+              }
+             },
+             "required": [
+              "kind",
+              "state",
+              "memberId",
+              "seenAt",
+              "online"
+             ],
+             "additionalProperties": false
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "active",
+          "connection"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/nodes/{id}/heartbeat": {
+   "post": {
+    "summary": "Сообщить о состоянии исполнителя от имени участника",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "worker",
+           "nano"
+          ]
+         },
+         "state": {
+          "type": "string",
+          "enum": [
+           "idle",
+           "busy",
+           "error",
+           "stopped"
+          ]
+         }
+        },
+        "required": [
+         "kind",
+         "state"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "active": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "active"
          ],
          "additionalProperties": false
         }
@@ -3795,6 +4112,14 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "budget",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -4089,6 +4414,31 @@
              "type": "null"
             }
            ]
+          },
+          "coverage": {
+           "type": "object",
+           "properties": {
+            "budget": {
+             "type": "number"
+            },
+            "omitted": {
+             "type": "number"
+            },
+            "shortened": {
+             "type": "array",
+             "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             }
+            }
+           },
+           "required": [
+            "budget",
+            "omitted",
+            "shortened"
+           ],
+           "additionalProperties": false
           }
          },
          "required": [
@@ -4436,6 +4786,26 @@
             ],
             "additionalProperties": false
            }
+          },
+          "chatScope": {
+           "description": "Исходные связи вопроса Инфобота. При их изменении запрос требует повторной отправки.",
+           "type": "object",
+           "properties": {
+            "materialId": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            "previousId": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            "unavailable": {
+             "type": "boolean"
+            }
+           },
+           "additionalProperties": false
           },
           "schemaVersion": {
            "type": "integer",

@@ -70,6 +70,8 @@ const neighbour = z.object({ relation: z.string(), toId: id, type: z.string(), t
 const file = z.object({ mime: z.string(), size: z.number(), status: z.enum(['pending', 'processing', 'ready', 'failed']),
   reason: z.string().nullable(), pageCount: z.number().nullable() });
 export const objectDto = card.extend({ links: z.array(neighbour), incoming: z.array(z.object({ relation: z.string(), fromId: id, type: z.string(), title: z.string() })),
+  chatScope: z.object({materialId:id.optional(), previousId:id.optional(), unavailable:z.boolean().optional()}).optional()
+    .describe('Исходные связи вопроса Инфобота. При их изменении запрос требует повторной отправки.'),
   schemaVersion: z.number().int(), createdAt: time, sources: z.array(source), file: file.nullable() });
 const searchItem = z.object({ id, projectId: id, projectName: z.string(), type: z.string(), title: z.string(), version: z.number().int(), snippet: z.string(),
   match: z.array(z.enum(['exact', 'words', 'meaning'])), updatedAt: time,
@@ -93,6 +95,7 @@ const project = z.object({ description:z.string().optional(), people:z.number().
 const member = z.object({ memberId: id, displayName: z.string(), avatarUrl: z.string().nullable(), role });
 const invite = z.object({ inviteId: id, url: z.string(), expiresAt: time });
 export const manifest = z.object({
+  infobotNodeId: id.optional().describe('Нода Инфобота в проекте с подключённым чатом'),
   projectId: id, icon:z.string().optional(), description:z.string().optional(), name: z.string(), demo: z.boolean(), preset: z.string().nullable(), selfMemberId: id, role, permissions: z.array(z.string()),
   schemaVersion: z.number().int(), types: z.array(z.object({ type: z.string(), label: z.string(), description: z.string(), count: z.number(), fields: z.array(z.string()) })),
   views: z.array(viewDef), skills: z.array(z.object({ id, title: z.string(), purpose: z.string().nullable() })),
@@ -123,6 +126,13 @@ export const queryResponse = z.object({ items: z.array(z.union([searchItem, card
 export const queueParams = z.strictObject({ nodeId: id.optional(), cursor: id.optional(), limit: limit.optional(),
   status: z.enum(['todo','doing','blocked','done','open']).optional() });
 export const contextParams = z.strictObject({ taskId: id.optional(), cursor: id.optional(), limit: limit.optional() });
+export const heartbeatInput = z.strictObject({
+  kind: z.enum(['worker', 'nano']), state: z.enum(['idle', 'busy', 'error', 'stopped']),
+});
+const connection = heartbeatInput.extend({
+  memberId: id, seenAt: time,
+  online: z.boolean().describe('Был сигнал за последние 90 секунд и исполнитель не остановлен'),
+}).nullable();
 const fileResponse = file.extend({ id, title: z.string(), version: z.number().int(), text: z.string().nullable(), page: z.number().nullable(),
   nextPage: z.number().nullable(), explanation: z.string().nullable(), downloadUrl: z.string().optional() });
 const user = z.object({ id, name: z.string(), login: z.string() });
@@ -164,13 +174,20 @@ export const endpoints = {
     response: z.object({ projectName: z.string(), invitedBy: z.string(), expiresAt: time }) },
   'POST /invites/accept': { summary: 'Вступить в проект', body: z.strictObject({ token: z.string().max(200) }), response: z.object({ projectId: id, memberId: id }) },
   'POST /query': { summary: 'Поиск по смыслу и структурные списки', body: queryRequest, response: queryResponse },
-  [`GET ${P}/nodes`]: { summary: 'Профили нод и нагрузка', query: z.strictObject({ cursor: id.optional(), limit: limit.optional() }),
-    response: z.object({ items: z.array(card.extend({ pending: z.number(), running: z.number(), materials: z.number() })), nextCursor: id.nullable() }) },
+  [`GET ${P}/nodes`]: { summary: 'Профили нод, подключение и нагрузка', query: z.strictObject({ cursor: id.optional(), limit: limit.optional() }),
+    response: z.object({ items: z.array(card.extend({ pending: z.number(), running: z.number(), materials: z.number(), connection })), nextCursor: id.nullable() }) },
+  [`GET ${P}/nodes/{id}/status`]: { summary: 'Состояние профиля и последний сигнал исполнителя',
+    response: z.object({ active: z.boolean(), connection }) },
+  [`POST ${P}/nodes/{id}/heartbeat`]: { summary: 'Сообщить о состоянии исполнителя от имени участника',
+    body: heartbeatInput, response: z.object({ active: z.boolean() }) },
   [`GET ${P}/queue`]: { summary: 'Очередь задач по нодам', query: queueParams,
     response: z.object({ items: z.array(card.extend({ nodeId: id.nullable(), nodeTitle: z.string().nullable() })), nextCursor: id.nullable() }) },
-  [`GET ${P}/nodes/{id}/context`]: { summary: 'Профиль, общие и прикреплённые материалы ноды и её задачи', query: contextParams,
+  [`GET ${P}/nodes/{id}/context`]: { summary: 'Профиль, общие и прикреплённые материалы ноды и её задачи',
+    query: contextParams.extend({ budget: z.coerce.number().int().min(8000).max(64000).optional()
+      .describe('Один пакет заданного размера в символах JSON, без курсора. Порядок материалов — задача, нода, проект.') }),
     response: z.object({ node: card, task: card.nullable(), items: z.array(card.extend({ scope: z.enum(['shared','node','task']),
-      fileStatus: z.string().nullable(), excerpt: z.string().nullable() })), nextCursor: id.nullable() }) },
+      fileStatus: z.string().nullable(), excerpt: z.string().nullable() })), nextCursor: id.nullable(),
+      coverage: z.object({ budget: z.number(), omitted: z.number(), shortened: z.array(id) }).optional() }) },
   [`GET ${P}/graph`]: { summary: 'Объекты, связи и ID источников ответов для графа проекта',
     response: z.object({ items: z.array(z.object({ id, type: z.string(), title, links: z.array(link), sources: z.array(id) })) }) },
   [`GET ${P}/objects/{id}`]: { summary: 'Карточка целиком', response: objectDto },

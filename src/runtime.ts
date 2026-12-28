@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { openDatabase } from './db.ts';
-import { localEmbedder } from './embeddings.ts';
+import { localEmbedder, nanoEmbedder } from './embeddings.ts';
 import { socialProviders, type SocialSignInConfig } from './social-sign-in.ts';
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env) {
@@ -34,7 +34,7 @@ export async function createRuntime(config = readConfig(), log?: (e: Record<stri
   }
   // Причина видна в /ready: на стенде без доступа к журналам иначе не понять, почему ищет только по словам.
   let searchOff = config.embeddings === 'off' ? 'EMBEDDINGS=off' : undefined;
-  const embedder = searchOff ? null : await localEmbedder(config.modelsDir).catch(e => { console.error(`Поиск по смыслу выключен: ${(e as Error).message}`); searchOff = 'модель не загрузилась'; return null; });
+  const embedder = searchOff ? null : await (config.embeddings === 'nano' ? nanoEmbedder() : localEmbedder(config.modelsDir)).catch(e => { console.error(`Поиск по смыслу выключен: ${(e as Error).message}`); searchOff = 'модель не загрузилась'; return null; });
   const db = await openDatabase({ url: config.databaseUrl, dataDir: config.dataDir });
   const app = await createApp({ db, publicUrl: config.publicUrl, secret, filesDir: config.filesDir, embedder, searchOff, log, proxied: config.mode === 'production', socialSignIn: config.socialSignIn });
   return { app, db, config, close: async () => { await app.files.stop(); await db.close(); } };
