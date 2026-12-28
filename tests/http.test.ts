@@ -491,6 +491,33 @@ test('MCP Events: colleague changes my deadline, authenticated subscriber reads 
   await b.client.close();
 });
 
+test('MOST HTML: cookie-free pairing, approval, read scope and revocation', async () => {
+  const owner = browser(), anon = browser();
+  await owner.call('POST','/auth/signup',{login:'html-most-owner',name:'HTML owner',password:'пароль-для-теста'});
+  const {id} = await owner.call('POST','/projects',{name:'HTML private project',requestId:'html-new'});
+  const path = '/most/'+id;
+  const pair = await anon.raw('GET',path+'?html=pair');
+  assert.equal(pair.status,200);
+  assert.match(pair.headers.get('content-type')!,/text\/html/);
+  assert.match(pair.headers.get('cache-control')!,/no-store/);
+  assert.match(pair.headers.get('x-robots-tag')!,/noindex/);
+  assert.equal(pair.headers.get('set-cookie'),null);
+  const html = await pair.text();
+  assert.ok(!html.includes('HTML private project'));
+  const code = /Код подключения: (\d{8})/.exec(html)![1];
+  const href = /href="([^"]+)"/.exec(html)![1].replaceAll('&amp;','&');
+  assert.equal((await anon.raw('GET',href)).status,401);
+  const approved = await owner.raw('POST',path+'/device',{action:'approve',code});
+  assert.equal(approved.status,200);
+  const read = await anon.raw('GET',href+'&action=context');
+  assert.equal(read.status,200);
+  assert.match(await read.text(),/HTML private project/);
+  assert.equal((await anon.raw('GET',href+'&action=write')).status,403);
+  assert.equal((await anon.raw('POST',href,{action:'write'})).status,405);
+  assert.equal((await owner.raw('POST',path+'/device',{action:'revoke'})).status,200);
+  assert.equal((await anon.raw('GET',href)).status,401);
+});
+
 test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and revocation', async () => {
   const owner = browser(),
     peer = browser(),
