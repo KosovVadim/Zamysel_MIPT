@@ -24,8 +24,8 @@ export const INSTRUCTIONS = `«Физтех.Замысел» — общая па
 const projectId = z.string().max(64).describe('ID проекта из projects op=list');
 const need = <T>(v: T | undefined, name: string, op: string): T => { if (v === undefined) throw new Fault(422, 'VALIDATION', `Для op=${op} нужен параметр ${name}.`, { path: name }); return v; };
 
-export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string) => void) {
-  const instructions = `${INSTRUCTIONS}\n\nСсылка на объект для человека: ${app.origin}/#/p/<projectId>/o/<id>.`;
+export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string) => void, scope?: string, mostData?: object) {
+  const instructions = (scope ? 'Работай только с проектом '+scope+'. Начни с projects op=manifest для этого projectId. Для событий передавай most.cursor в HTTP Most-Cursor.\n' : '') + `${INSTRUCTIONS}\n\nСсылка на объект для человека: ${app.origin}/#/p/<projectId>/o/<id>.`;
   const server = new McpServer({ name: 'fiztech-zamysel', title: 'Физтех.Замысел', version: '1.0.0' }, { instructions });
   const { access, graph, search, files } = app;
   // Данные лежат только в structuredContent. Текст — короткое пояснение, а не вторая копия JSON.
@@ -33,7 +33,7 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
     try {
       const { data, text } = await fn();
       note(tool, 'ok');
-      return { content: [{ type: 'text' as const, text }], structuredContent: data as Record<string, unknown> };
+      return { content: [{ type: 'text' as const, text }], structuredContent: (mostData ? { ...data, most: mostData } : data) as Record<string, unknown> };
     } catch (e) {
       if (!(e instanceof Fault)) console.error(JSON.stringify({ level: 'error', op: `mcp.${tool}`, traceId, error: (e as Error).message }));
       const f = e instanceof Fault ? e : new Fault(500, 'INTERNAL', 'Внутренняя ошибка. Повторите запрос с тем же requestId.');
@@ -51,6 +51,8 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
       description: appearance.description.optional(), icon: appearance.icon.optional(), preset: z.enum(['osp']).optional(), requestId: z.string().min(1).max(100).optional(), cursor: z.string().max(1000).optional(),
       seq: z.number().int().min(0).max(2 ** 31 - 1).optional(), type: z.string().max(60).optional(), definition: typeDef.optional(), sources: z.array(z.string().trim().min(1).max(120)).max(50).optional() }),
   }, a => run('projects', randomUUID(), async () => {
+    if (scope && ['list','create'].includes(a.op))
+      throw new Fault(403, 'PROJECT_SCOPE', 'Для этого адреса доступен только текущий проект.');
     if (a.op === 'manifest') { const data = await graph.manifest(ctx, need(a.projectId, 'projectId', a.op)); return { data, text: `Проект «${data.name}». Дальше используй query.` }; }
     if (a.op === 'create') { const data = await app.createProject(ctx, { name: need(a.name, 'name', a.op), description: a.description, icon: a.icon, preset: a.preset, requestId: need(a.requestId, 'requestId', a.op) }); return { data, text: `Проект «${data.name}» создан.` }; }
     if (a.op !== 'list') {
@@ -105,6 +107,7 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
     inputSchema: z.strictObject({ op: z.enum(['list', 'preview', 'join', 'invite', 'revokeInvite', 'revokeShared', 'remove']), projectId: projectId.optional(), link: z.string().trim().min(1).max(500).optional(), shared: z.boolean().optional(), requestId: z.string().min(1).max(100).optional(), inviteId: z.string().max(64).optional(), memberId: z.string().max(64).optional() }),
   }, a => run('members', randomUUID(), async () => {
     if (a.op === 'preview' || a.op === 'join') {
+      if (scope) throw new Fault(403, 'PROJECT_SCOPE', 'Приглашения открываются вне проекта.');
       const link = need(a.link, 'link', a.op), token = /[#&?]invite=([\w-]+)/.exec(link)?.[1] ?? link;
       if (a.op === 'preview') { const data = await access.previewInvite(token); return { data, text: `${data.invitedBy} приглашает в проект «${data.projectName}». Спроси пользователя, вступать ли.` }; }
       return { data: await access.acceptInvite(ctx, token), text: 'Пользователь вступил в проект. Дальше projects op=manifest.' };

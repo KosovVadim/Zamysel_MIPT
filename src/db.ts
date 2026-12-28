@@ -1,11 +1,13 @@
 import { PGlite } from '@electric-sql/pglite';
-import { Pool } from 'pg';
+import { feed } from './most-feed.ts';
+import { Client, Pool } from 'pg';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Fault } from './contract.ts';
 
 export interface Sql { query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]> }
 export interface Database extends Sql {
+  subscribe: ReturnType<typeof feed>;
   transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
   exec(sql: string): Promise<void>;
   close(): Promise<void>;
@@ -21,6 +23,7 @@ export async function openDatabase(options: { url?: string; dataDir?: string }):
     const db = new PGlite(options.dataDir ? join(options.dataDir, 'postgres') : undefined);
     await db.waitReady;
     return {
+      subscribe: feed(async notify => { await db.listen('most_change', notify); }),
       query: async <T>(s: string, p: unknown[] = []) => (await db.query<T>(s, p as any[]).catch(dataFault)).rows,
       transaction: fn => db.transaction(tx => fn({ query: async <T>(s: string, p: unknown[] = []) => (await tx.query<T>(s, p as any[]).catch(dataFault)).rows })),
       exec: async s => { await db.exec(s); },
@@ -29,7 +32,26 @@ export async function openDatabase(options: { url?: string; dataDir?: string }):
   }
   const pool = new Pool({ connectionString: options.url, max: 10, connectionTimeoutMillis: 10_000 });
   pool.on('error', () => console.error(JSON.stringify({ level: 'error', op: 'db_idle_client' })));
+  let listener: Client | undefined;
   return {
+    subscribe: feed(async (notify, lost) => {
+      const connection = new Client({ connectionString: options.url, connectionTimeoutMillis: 10000, keepAlive: true });
+      listener = connection;
+      const disconnected = () => {
+        if (listener !== connection) return;
+        listener = undefined;
+        lost();
+      };
+      connection.on('error', disconnected).on('end', disconnected);
+      connection.on('notification', message => { if (message.payload) notify(message.payload); });
+      try {
+        await connection.connect();
+        await connection.query('LISTEN most_change');
+      } catch (error) {
+        await connection.end().catch(() => {});
+        throw error;
+      }
+    }),
     query: async <T>(s: string, p: unknown[] = []) => (await pool.query(s, p).catch(dataFault)).rows as T[],
     transaction: async fn => {
       const client = await pool.connect();
@@ -45,7 +67,7 @@ export async function openDatabase(options: { url?: string; dataDir?: string }):
       finally { client.off('error', onError); client.release(lost); }
     },
     exec: async s => { await pool.query(s); },
-    close: () => pool.end(),
+    close: async () => { await listener?.end(); await pool.end(); },
   };
 }
 

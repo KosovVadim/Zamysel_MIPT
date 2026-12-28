@@ -1,6 +1,7 @@
 import {
   api,
   appearance,
+  mostPrompt,
   ApiError,
   avatar,
   busy,
@@ -1155,6 +1156,12 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         option('shared_context', 'Память проекта', () => choose(memory)),
         option('grid', 'Канбан', () => selectView('kanban')),
         option('history', 'История проекта', () => activity(p)),
+        option('copy', 'Скопировать запрос для ассистента', async () => {
+          const prompt = mostPrompt(p.id);
+          if (await copy(prompt)) toast('Вставьте запрос в чат с ассистентом');
+          else window.prompt('Скопируйте запрос', prompt);
+        }),
+        option('node', 'Подключить ассистента', () => location.assign('/most/'+p.id+'#access')),
         owner && option('edit', 'Изменить проект', () => newProject(menu, p)),
         owner && option('copy', 'Пригласить по ссылке', () => inviteSheet(p)),
         owner &&
@@ -2746,6 +2753,8 @@ async function boot() {
       h('p', {}, 'Войдите или зарегистрируйтесь, чтобы создать свой проект. Для участия в проекте команды откройте приглашение.'),
       credentials(null, boot, new URLSearchParams(location.search).get('signup') === '1'),
     );
+  const most = new URLSearchParams(location.search).get('most');
+  if(most && /^[a-f0-9-]{36}$/.test(most))return location.replace('/most/'+most);
   root.replaceChildren();
   stack.length = 0;
   projects.clear();

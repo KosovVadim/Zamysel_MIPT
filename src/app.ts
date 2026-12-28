@@ -1,3 +1,5 @@
+import {activate,device,pairedUser} from './most-device.ts';
+import {delta,most,mostLink,negotiate,stream} from './most.ts';
 import { deadlineEvents } from './deadline-events.ts';
 import { inviteImage, inviteMeta } from './invite-card.ts';
 // Сборка приложения и HTTP-адаптер. Маршруты и проверка входа берутся из contract.ts.
@@ -178,7 +180,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         : Response.json({ error: e.code, error_description: e.message }, { status: e.status, headers: cors });
     }
   }
-  async function mcp(request: Request, meta: Meta) {
+  async function mcp(request: Request, meta: Meta, scope?: string) {
     meta.op = 'mcp';
     if (request.headers.has('origin')) sameOrigin(request);
     const principal = await oauth.authenticate(request.headers.get('authorization'));
@@ -197,7 +199,10 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       }
       return Response.json({jsonrpc:'2.0',id:msg.id,...answer}, {headers:{'Cache-Control':'no-store'}});
     }
-    const handler = createMcpHandler(() => createMcp(app, { userId, channel: 'mcp' }, (tool, code) => { meta.op = `mcp.${tool}`; meta.code = code; }), {
+    const mostData = scope && msg?.method==='tools/call'
+      ? await delta(app,{userId,channel:'mcp'},scope,request.headers.get('most-cursor') || '')
+      : undefined;
+    const handler = createMcpHandler(() => createMcp(app, { userId, channel: 'mcp' }, (tool, code) => { meta.op = `mcp.${tool}`; meta.code = code; }, scope, mostData), {
       legacy: 'stateless', responseMode: 'auto', maxRequestBodySize: LIMITS.jsonBytes, onerror: e => log({ level: 'warn', op: 'mcp_protocol', traceId: meta.traceId, error: e.message }) });
     const response = await handler.fetch(request);
     if (request.headers.get('mcp-method') === 'subscriptions/listen') return response; // бесконечный поток, SDK закрывает его при отключении клиента
@@ -232,6 +237,96 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
   }
   const publicDir = join(import.meta.dirname, '..', 'public'), assets = new Set(await readdir(publicDir).catch(() => [] as string[]));
 
+  async function bridge(request: Request, url: URL, meta: Meta) {
+    const path = url.pathname,
+      id = path.slice('/most/'.length).replace(/\/device$/, '');
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) throw notFound();
+    const headers = new Headers({
+      ...SECURITY,
+      Link: mostLink(path),
+      'Cache-Control': 'private, no-store',
+      Vary: 'Accept, Cookie, Authorization, Most-Cursor',
+    });
+    meta.op = 'most';
+    if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response(null, { status: 405, headers });
+    const deviceName = (secure ? '__Host-' : '') + 'most_' + id;
+    if (path.endsWith('/device')) {
+      sameOrigin(request);
+      if (request.method !== 'POST') throw notFound();
+      const body = await json(request, 1024);
+      const action = body?.action;
+      if (action === 'status') rate('status:' + meta.ip, 240, 60);
+      else if (action === 'revoke') rate('revoke:' + meta.ip, 60, 60);
+      else rate('pair:' + meta.ip, 15, 300);
+      if (['pair','approve','status','revoke'].includes(action)) meta.op = 'most.' + action;
+      return device(app, id, cookie(request), body, headers, (key) =>
+        headers.set('Set-Cookie', cookieValue(deviceName, key, 604800, 'Strict')),
+      );
+    }
+    const post = request.method === 'POST',
+      accept = request.headers.get('accept') || '*/*';
+    const mime = post ? 'application/json' : negotiate(accept);
+    if (mime === 'text/html') {
+      headers.set('Content-Type', 'text/html; charset=utf-8');
+      const html = await readFile(join(publicDir, 'agent.html'), 'utf8');
+      return new Response(request.method === 'HEAD' ? null : html.replaceAll('__MOST_URL__', path), { headers });
+    }
+    const token = request.headers.get('authorization');
+    if (post && (request.headers.has('origin') || (!token && (cookie(request) || cookie(request, deviceName)))))
+      sameOrigin(request);
+    const delegated = !token && !cookie(request) && cookie(request, deviceName);
+    let activated = false;
+    const identity = async (): Promise<Ctx> =>
+      token
+        ? { userId: (await oauth.authenticate(token)).userId, channel: 'mcp' }
+        : cookie(request)
+          ? { userId: await access.sessionUser(cookie(request)), channel: 'web' }
+          : await pairedUser(app, id, cookie(request, deviceName)).then(user => {
+              activated = user.active;
+              return { userId: user.userId, channel: 'web' as const };
+            });
+    const ctx = await identity();
+    rate('user:' + ctx.userId, 600, 60);
+    const since = request.headers.get('most-cursor') ?? '';
+    if (mime === 'text/event-stream') {
+      // The standalone MOST feed isn't an MCP JSON-RPC notification stream.
+      if (request.headers.has('mcp-protocol-version')) return new Response(null, { status: 405, headers });
+
+      if (request.method === 'HEAD') {
+        await graph.manifest(ctx, id);
+        headers.set('Content-Type', mime);
+        return new Response(null, { headers });
+      }
+      return stream(
+        app,
+        identity,
+        ctx,
+        id,
+        request.headers.get('last-event-id') || since || url.searchParams.get('since') || '',
+        request,
+        headers,
+      );
+    }
+    const raw = post ? await json(request.clone()) : Object.fromEntries(url.searchParams);
+    if (post && raw?.jsonrpc === '2.0') {
+      if (!token) throw new Fault(401, 'UNAUTHORIZED', 'MCP требует OAuth.');
+      if (raw.method === 'tools/call' && raw.params?.arguments?.projectId !== id)
+        throw new Fault(403, 'PROJECT_SCOPE', 'Запросите этот проект.');
+      if (['events/subscribe','events/unsubscribe'].includes(raw.method) && raw.params?.arguments?.projectId !== id)
+        throw new Fault(403, 'PROJECT_SCOPE', 'Запросите этот проект.');
+      await graph.manifest(ctx, id);
+      return mcp(request, meta, id);
+    }
+    const result = await most(app, ctx, id, raw, since, meta.traceId, request, headers, !token && !!cookie(request));
+    const read = request.method === 'GET' && result.status === 200 && !['context','changes'].includes(raw.action);
+    if (delegated && read && !activated) {
+      const ttvMs = await activate(app, delegated, id);
+      if (ttvMs !== undefined) log({ op: 'most.activated', ttvMs });
+    }
+    if (read || raw.action === 'write') meta.op = delegated || token ? 'most.agent' : 'most.web';
+    return result;
+  }
+
   /** Второй аргумент передаёт @hono/node-server. */
   async function fetch(request: Request, env?: { incoming?: { socket?: { remoteAddress?: string } } }): Promise<Response> {
     const url = new URL(request.url), meta: Meta = { traceId: randomUUID(), op: 'static', code: 'ok', ip: clientIp(request, env?.incoming?.socket?.remoteAddress, o.proxied) }, started = performance.now();
@@ -240,6 +335,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       const path = url.pathname;
       if (path.startsWith('/api/v1/')) response = await api(request, url, meta.traceId, meta);
       else if (path.startsWith('/auth/social/')) response = await socialRoute(request, url, meta);
+      else if (path.startsWith('/most/')) response = await bridge(request,url,meta);
       else if (path === '/mcp') response = await mcp(request, meta);
       else if (path.startsWith('/oauth/') || path.startsWith('/.well-known/')) response = await oauthRoute(request, url, meta);
       else if (path.startsWith('/files/') && ['GET', 'PUT'].includes(request.method)) response = await transfer(request, url, meta);
@@ -288,7 +384,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       meta.code = f.code;
       response = Response.json({ error: { code: f.code, message: f.message, traceId: meta.traceId, details: f.details } }, { status: f.status, headers: { 'Cache-Control': 'no-store', ...SECURITY,
         ...(f.status === 429 ? { 'Retry-After': String(f.details.retryAfter) } : {}),
-        ...(f.status === 401 && url.pathname === '/mcp' ? { 'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp"` } : {}) } });
+        ...(f.status === 401 && (url.pathname === '/mcp' || url.pathname.startsWith('/most/')) ? { 'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp"` } : {}) } });
     }
     if (meta.op !== 'static') log({ op: meta.op, status: response.status, code: meta.code, ms: Math.round(performance.now() - started), bytes: meta.bytes, traceId: meta.traceId });
     return response;

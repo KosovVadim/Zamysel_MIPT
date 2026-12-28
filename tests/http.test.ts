@@ -490,3 +490,137 @@ test('MCP Events: colleague changes my deadline, authenticated subscriber reads 
   await a.client.close();
   await b.client.close();
 });
+
+test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and revocation', async () => {
+  const owner = browser(),
+    peer = browser(),
+    anon = browser();
+  for (const [w, login] of [
+    [owner, 'most-owner'],
+    [peer, 'most-peer'],
+  ] as const)
+    await w.call('POST', '/auth/signup', { login, name: login, password: 'пароль-для-теста' });
+  const { id } = await owner.call('POST', '/projects', { name: 'Секрет команды', requestId: 'new' });
+  const path = '/most/' + id,
+    device = path + '/device',
+    JSONH = { Accept: 'application/json' };
+  assert.equal((await anon.raw('GET', path, undefined, JSONH)).status, 401);
+  assert.equal((await peer.raw('GET', path, undefined, JSONH)).status, 404);
+  const html = await anon.raw('GET', path);
+  assert.match(html.headers.get('Link')!, /service-desc/);
+  assert.ok(!(await html.text()).includes('Секрет команды'));
+  const { url } = await owner.call('POST', '/projects/' + id + '/invites', { requestId: 'invite' });
+  await peer.call('POST', '/invites/accept', { token: new URL(url).hash.slice(8) });
+  const first = await owner.raw('GET', path, undefined, { Accept: 'text/html;q=0.1,application/json' });
+  const initial = await first.json();
+  assert.equal(initial.protocol, 'MOST/1');
+  const headers = { ...JSONH, 'Most-Cursor': initial.cursor, 'If-None-Match': first.headers.get('etag')! };
+  assert.equal((await owner.raw('GET', path, undefined, headers)).status, 304);
+  const link = initial.actions.write.href;
+  const make = (requestId: string, title: string) => ({
+    action: 'write',
+    operations: [
+      {
+        requestId,
+        op: 'create',
+        object: { type: 'task', title, fields: { assigneeId: initial.project.selfMemberId } },
+      },
+    ],
+  });
+  const item = make('a', 'Выступление');
+  assert.equal((await owner.raw('POST', link, item, { Origin: 'https://invalid.example' })).status, 403);
+  const change = await (await peer.raw('POST', link, item)).json();
+  const write = make('b', 'Слайды');
+  const result = await (await owner.raw('POST', link, write, headers)).json();
+  assert.equal(result.events[0].objectId, change.result.results[0].objectId);
+  const retry = await (await owner.raw('POST', link, write, headers)).json();
+  assert.equal(result.result.results[0].objectId, retry.result.results[0].objectId);
+  const current = await (await owner.raw('GET', path, undefined, headers)).json();
+  assert.equal(current.result.items.length, 2);
+  assert.equal(current.events.length, 2);
+  const task = current.result.items[0];
+  const edit = (status: string) => ({
+    action: 'write',
+    operations: [
+      {
+        requestId: randomUUID(),
+        op: 'patch',
+        objectId: task.id,
+        baseVersion: task.version,
+        patch: { fields: { status } },
+      },
+    ],
+  });
+  assert.equal((await (await peer.raw('POST', link, edit('done'))).json()).result.results[0].ok, true);
+  const conflict = await (
+    await owner.raw('POST', link, edit('doing'), { ...JSONH, 'Most-Cursor': current.cursor })
+  ).json();
+  assert.equal(conflict.result.results[0].error.code, 'VERSION_CONFLICT');
+  assert.equal(conflict.events.length, 1);
+  const pair = await anon.raw('POST', device, { action: 'pair' });
+  const cookie = pair.headers.get('set-cookie')!.split(';')[0];
+  const { code } = await pair.json();
+  const approve = () => owner.raw('POST', device, { action: 'approve', code });
+  const approved = await approve();
+  assert.equal(approved.status, 200);
+  const {pairingId} = await approved.json();
+  const status = async (w=owner) => (await (await w.raw('POST',device,{action:'status',code:pairingId})).json()).state;
+  assert.equal(await status(), 'waiting');
+  assert.equal(await status(peer), 'expired');
+  const activationCount = () => logs.filter(e=>e.op==='most.activated').length;
+  const baseline = activationCount();
+  await anon.raw('GET', path + '?action=context',undefined,{...JSONH,cookie});
+  assert.equal(await status(), 'waiting');
+  assert.equal((await anon.raw('POST',path,{action:'write',operations:[{
+    op:'delete',objectId:task.id,baseVersion:task.version,requestId:randomUUID()
+  }]},{...JSONH,cookie})).status,403);
+  assert.equal((await approve()).status, 422);
+  assert.equal((await anon.raw('GET', '/api/v1/me', undefined, { cookie })).status, 401);
+  assert.equal((await anon.raw('GET', path, undefined, { ...JSONH, cookie })).status, 200);
+  await anon.raw('GET', path, undefined, {...JSONH,cookie});
+  assert.equal(await status(), 'connected');
+  assert.equal(activationCount(), baseline+1);
+  assert.ok(Number(logs.find(e=>e.op==='most.activated')?.ttvMs)>=0);
+  const sse = await anon.raw('GET', path, undefined, {
+    cookie,
+    Accept: 'text/event-stream',
+    'Last-Event-ID': current.cursor,
+  });
+  const reader = sse.body!.getReader(),
+    decoder = new TextDecoder();
+  const read = async () => decoder.decode((await reader.read()).value);
+  assert.match(await read(), /event: changes/);
+  await peer.raw('POST', link, make('followup', 'Новая задача'));
+  assert.match(await read(), /Новая задача/);
+  await owner.raw('POST', device, { action: 'revoke' });
+  assert.match(await read(), /unavailable/);
+  assert.equal(await status(), 'expired');
+  await reader.cancel();
+  assert.equal((await anon.raw('GET', path, undefined, { ...JSONH, cookie })).status, 401);
+  const access = (await (await oauth(owner)).tokens()).access_token;
+  const client = new Client({ name: 'most', version: '1' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(origin + path), {
+      requestInit: { headers: { Authorization: 'Bearer ' + access, 'Most-Cursor': current.cursor } },
+    }),
+  );
+  assert.ok((await client.listTools()).tools.some((t) => t.name === 'query'));
+  const rpc = await client.callTool({ name: 'query', arguments: { projectId: id, mode: 'list' } });
+  assert.ok((rpc.structuredContent as any).most.events.length >= 2);
+  const outside = await client.callTool({ name:'projects', arguments:{projectId:id,op:'list'} });
+  assert.equal(outside.isError,true);
+  const other = await owner.call('POST','/projects',{name:'Второй проект',requestId:'second'});
+  const stale = await anon.raw('POST',device,{action:'pair'});
+  const staleCode = (await stale.json()).code;
+  await app.db.query("update most_devices set expires_at=now() where project_id=$1 and member_id is null",[id]);
+  assert.equal((await owner.raw('POST',device,{action:'approve',code:staleCode})).status,422);
+  const second = await anon.raw('POST',device,{action:'pair'});
+  const nextCookie = second.headers.get('set-cookie')!.split(';')[0];
+  await owner.raw('POST',device,{action:'approve',code:(await second.json()).code});
+  const readNext = (url:string) => anon.raw('GET',url,undefined,{...JSONH,cookie:nextCookie});
+  assert.equal((await readNext('/most/'+other.id)).status,401);
+  assert.equal((await readNext(path)).status,200);
+  await owner.call('POST','/auth/logout');
+  assert.equal((await readNext(path)).status,401);
+  await client.close();
+});

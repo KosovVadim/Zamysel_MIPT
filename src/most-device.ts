@@ -1,0 +1,82 @@
+import { randomInt } from 'node:crypto';
+import { requireMember, secret, sha } from './access.ts';
+import { Fault } from './contract.ts';
+import type { App } from './app.ts';
+
+export async function device(
+  app: App,
+  id: string,
+  session: string | undefined,
+  body: unknown,
+  headers: Headers,
+  set: (key: string) => void,
+) {
+  const challenge = (code: string) => sha(id + ':' + code);
+  if (!body || typeof body !== 'object') throw new Fault(422, 'VALIDATION', 'Проверьте запрос.');
+  const a = body as { action?: string; code?: string };
+  if (a.action === 'pair') {
+    // No project lookup or account access until the participant explicitly approves.
+    await app.db.query('delete from most_devices where expires_at<=now()');
+    for (let attempt=0; attempt<3; attempt++) {
+      const code = randomInt(10000000, 100000000).toString(), token = secret();
+      const [created] = await app.db.query(
+        `insert into most_devices(device_hash,project_id,challenge_hash,expires_at)
+         values ($1,$2,$3,now()+interval '5 minutes')
+         on conflict (challenge_hash) do nothing returning pairing_id`,
+        [sha(token), id, challenge(code)],
+      );
+      if (!created) continue;
+      set(token);
+      return Response.json({ code, expiresIn: 300 }, { headers });
+    }
+    throw new Fault(503, 'UNAVAILABLE', 'Не удалось выдать код. Попробуйте ещё раз.');
+  }
+  const userId = await app.access.sessionUser(session);
+  const { memberId } = await requireMember(app.db, { userId, channel: 'web' }, id);
+  if (a.action === 'status' && typeof a.code === 'string' && /^[a-f0-9-]{36}$/.test(a.code)) {
+    const [row] = await app.db.query(
+      `select activated_at is not null as active from most_devices
+       where project_id=$1 and pairing_id::text=$2 and member_id=$3 and session_hash=$4 and expires_at>now()`,
+      [id, a.code, memberId, sha(session!)],
+    );
+    return Response.json({ state: !row ? 'expired' : row.active ? 'connected' : 'waiting' }, { headers });
+  }
+  if (a.action === 'revoke') {
+    await app.db.query('delete from most_devices where member_id=$1 and project_id=$2', [memberId, id]);
+  } else if (a.action === 'approve' && typeof a.code === 'string' && /^[0-9]{8}$/.test(a.code)) {
+    const [row] = await app.db.query(
+      `update most_devices set member_id=$1,session_hash=$2,challenge_hash=null,
+      expires_at=now()+interval '7 days' where project_id=$3 and challenge_hash=$4 and expires_at>now() returning pairing_id`,
+      [memberId, sha(session!), id, challenge(a.code)],
+    );
+    if (!row) throw new Fault(422, 'INVALID_CODE', 'Код не подходит или уже истёк.');
+    return Response.json({ok:true, pairingId:row.pairing_id}, {headers});
+  } else throw new Fault(422, 'VALIDATION', 'Проверьте код подключения.');
+  return Response.json({ ok: true }, { headers });
+}
+
+export async function pairedUser(app: App, id: string, token?: string) {
+  const [row] = token
+    ? await app.db.query(
+        `select m.user_id, d.activated_at from most_devices d
+    join memberships m on m.id=d.member_id and m.project_id=d.project_id and m.removed_at is null
+    join sessions s on s.token_hash=d.session_hash and s.user_id=m.user_id and s.expires_at>now()
+    where d.project_id=$1 and d.device_hash=$2 and d.expires_at>now()`,
+        [id, sha(token)],
+      )
+    : [];
+  if (!row) throw new Fault(401, 'UNAUTHORIZED', 'Подтвердите доступ к проекту.');
+  return { userId: row.user_id as string, active: !!row.activated_at };
+}
+
+// The first successful read wins, even with multiple tabs.
+export async function activate(app: App, token: string, id: string) {
+  const [row] = await app.db.query(
+    `update most_devices set activated_at=now()
+     where device_hash=$1 and project_id=$2 and activated_at is null
+       and member_id is not null and expires_at>now()
+     returning round(extract(epoch from (activated_at-started_at))*1000)::bigint as ttv`,
+    [sha(token), id],
+  );
+  return row ? Number(row.ttv) : undefined;
+}

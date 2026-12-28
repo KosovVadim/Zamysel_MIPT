@@ -142,3 +142,77 @@ export function appearance() {
   select.value = document.documentElement.dataset.appearance || 'auto';
   return select;
 }
+export function mostPrompt(projectId) {
+  return 'Открой в браузере ' + location.origin + '/most/' + projectId +
+    ' и покажи мои задачи и изменения с прошлого визита. Если нужен доступ, нажми «Получить код», сообщи его мне и после подтверждения нажми «Обновить». Меняй данные только по моей просьбе.';
+}
+export async function mostDevice(projectId, action, code) {
+  const res = await fetch('/most/' + projectId + '/device', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, code }), signal: AbortSignal.timeout(15000)
+  });
+  const data = await res.json();
+  if (!res.ok) throw Error(data.error.message);
+  return data;
+}
+
+// One native field keeps keyboard navigation, autofill and paste working across both groups.
+export function codeRow(input, code = '') {
+  const digits = Array.from({length:8}, (_,i) => h('span',{},code[i]));
+  const row = h('div',{class:'codeRow'}, ...[0,4].map(i=>h('div',{'aria-hidden':'true'},digits.slice(i,i+4))));
+  if (!input) {
+    row.setAttribute('aria-label',code);
+    return row;
+  }
+  row.append(input);
+  const draw = () => {
+    const value=input.value;
+    digits.forEach((el,i)=>{
+      const digit=value[i] || '';
+      if(el.textContent!==digit){
+        el.textContent=digit;
+        if(digit && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+          el.animate([{opacity:0,transform:'translateY(5px) scale(.78)'},{opacity:1,transform:'none'}],{duration:175});
+      }
+      el.classList.toggle('cursor',i===input.selectionStart && input.selectionEnd===i);
+      el.classList.toggle('selected',i>=input.selectionStart && i<input.selectionEnd);
+    });
+  };
+  input.onpaste=e=>{
+    const raw=e.clipboardData?.getData('text')?.trim();
+    if(raw && /^[\d\s-]+$/.test(raw)){
+      e.preventDefault();
+      const value=raw.replace(/\D/g,'');
+      if(value.length===8) input.value=value;
+      else input.setRangeText(value,input.selectionStart,input.selectionEnd,'end');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+  };
+  input.addEventListener('input',()=>{
+    const clean=input.value.replace(/\D/g,'').slice(0,8);
+    if(clean!==input.value)input.value=clean;
+    draw();
+  });
+  input.onclick=e=>{
+    if(!e.detail || input.selectionStart!==input.selectionEnd)return draw();
+    const index=digits.findIndex(d=>e.clientX<d.getBoundingClientRect().right);
+    const pos=Math.min(index<0?8:index,input.value.length);
+    input.setSelectionRange(pos,pos);
+    draw();
+  };
+  for(const event of ['focus','keyup','select','selectionchange'])input.addEventListener(event,draw);
+  draw();
+  return row;
+}
+
+// Check just this grant. A different connected browser must not finish this flow.
+export async function waitForAssistant(projectId, pairingId, live) {
+  const deadline = Date.now() + 90000;
+  while (live() && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    if (!live()) return;
+    const {state} = await mostDevice(projectId, 'status', pairingId);
+    if (state !== 'waiting') return state;
+  }
+  return 'timeout';
+}

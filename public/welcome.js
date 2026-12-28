@@ -1,4 +1,4 @@
-import { api, h, icon, copy, busy } from '/ui.js';
+import { waitForAssistant, codeRow, mostDevice, mostPrompt, api, h, icon, copy, busy } from '/ui.js';
 import { animateScene } from '/invite-motion.js';
 
 const clients = [
@@ -102,7 +102,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
         (e) =>
           busy(e.currentTarget, () => {
             client = c;
-            return load();
+            return projectId ? viaLink() : load();
           }),
         'choice',
       ),
@@ -111,6 +111,74 @@ export function welcome(root, name, emblem, color, finish, projectId) {
       choices,
       skip(),
     ]);
+  }
+  function viaLink() {
+    const prompt = mostPrompt(projectId);
+    const field = h('textarea', { class: 'mostPrompt', readonly: true, rows: 4, hidden: true, value: prompt, 'aria-label': 'Запрос для ассистента' });
+    const copyPrompt = button('Скопировать запрос', async () => {
+      if (!field.hidden) return enterCode();
+      if (await copy(prompt)) {
+        if (copyPrompt.isConnected) enterCode();
+      } else {
+        field.hidden = false;
+        field.select();
+        copyPrompt.textContent = 'Я скопировал запрос';
+      }
+    });
+    show(1, client.name === 'Другое' ? 'Подключить ассистента' : 'Подключить ' + client.name,
+      'Вставь запрос в чат с ассистентом. Понадобится режим, в котором ассистент может нажимать кнопки на сайте.',
+      field, [copyPrompt, button('Подключить через MCP', load, 'manualMcp'), skip()], intro);
+  }
+  async function waitForRead(pairingId) {
+    const open = button('Открыть проект', leave, 'later');
+    show(2, 'Ждём ассистента', 'Вернись в чат и попроси ассистента обновить страницу проекта.', null, open);
+    const step = revision;
+    let state;
+    try { state = await waitForAssistant(projectId, pairingId, () => live(step)); }
+    catch { state = 'offline'; }
+    if (!live(step)) return;
+    if (state === 'connected') {
+      show(3, 'Ассистент подключён', 'Он получил данные проекта. Отключить его можно в меню проекта.',
+        null, button('Открыть проект', leave));
+    } else if (state === 'expired') {
+      show(2, 'Доступ закрыт', 'Получи новый код в чате.', null, [button('Подключить заново', viaLink), skip()]);
+    } else {
+      show(2, 'Пока нет подтверждения', state === 'offline' ? 'Проверь соединение и попробуй ещё раз.' :
+        'Попроси ассистента открыть ссылку в том же браузере и показать задачи.',
+        null, [button('Проверить ещё раз', () => waitForRead(pairingId)), open]);
+    }
+  }
+  function enterCode() {
+    const field = h('input', { class: 'mostCode', inputmode: 'numeric', maxlength: 8,
+      autocomplete: 'one-time-code', placeholder: '8 цифр', 'aria-label': 'Код ассистента' });
+    const status = h('small', { role: 'status' });
+    const approve = button('Разрешить доступ', async () => {
+      if (!/^[0-9]{8}$/.test(field.value)) {
+        status.textContent = 'Введи 8 цифр из своего чата.';
+        return;
+      }
+      approve.disabled = field.readOnly = true;
+      field.blur();
+      try {
+        const {pairingId} = await mostDevice(projectId, 'approve', field.value);
+        if (approve.isConnected) waitForRead(pairingId);
+      } catch (e) {
+        status.textContent = e.message;
+        approve.disabled = field.readOnly = false;
+        field.select();
+      }
+    });
+    const row = codeRow(field);
+    approve.disabled = true;
+    field.oninput = () => {
+      status.textContent = '';
+      approve.disabled = field.value.length !== 8;
+    };
+    field.onkeydown = e => { if (e.key === 'Enter') approve.click(); };
+    const assistant = client.name === 'Другое' ? 'ассистентом' : client.name;
+    show(2, 'Введи код из чата',
+      'Вставь 8 цифр, которые пришли в твоём чате с ' + assistant + '.',
+      [row, status], [h('small', {class:'codeTerms'}, 'Ассистент сможет читать проект, создавать и менять задачи и решения до 7 дней или до выхода из аккаунта.'),approve, skip()], viaLink);
   }
   async function load() {
     const id = revision;
@@ -180,7 +248,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
         !connected && h('div', { class: 'welcomeAddress' }, input, copyButton),
         status,
       ],
-      [next, skip()],
+      [next,skip()],
       intro,
     );
   }

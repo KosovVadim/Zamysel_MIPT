@@ -311,6 +311,7 @@ describe('интерфейс', { concurrency: 4 }, () => {
       await guest.page.keyboard.press('Escape');
       for(const label of ['ChatGPT','Claude','Gemini','Другое']){
         await guest.page.click('.choice:text-is("'+label+'")');
+        await guest.page.click('.manualMcp');
         assert.equal(await guest.page.inputValue('.welcomeAddress input'), w.origin + '/mcp');
         if(label!=='Другое') await guest.page.click('.welcome header button');
       }
@@ -372,4 +373,136 @@ test('Создание без названия, приглашение, офор
     await page.waitForFunction(()=>navigator.serviceWorker.getRegistration().then(r=>!!r?.active));
     assert.deepEqual(errors,[]);
   } finally {await w.stop()}
+});
+
+test('agent page reads, updates and resumes assigned tasks', async () => {
+  const w = await world();
+  try {
+    const {page,context,errors} = await phone(w,'anna');
+    const url = '/agent.html?project=' + w.demo.projectId;
+    await page.goto(url);
+    await page.locator('article').first().waitFor();
+    const native = await page.evaluate(async () => {
+      const ctx = (document as any).modelContext;
+      if (!ctx?.getTools || !ctx.executeTool) return null;
+      const tools = await ctx.getTools();
+      const call = async (name:string, args:object) => {
+        const raw = await ctx.executeTool(tools.find((t:any)=>t.name===name),args);
+        return JSON.parse(JSON.parse(raw).content[0].text);
+      };
+      const {tasks} = await call('my_tasks',{});
+      const {id,version} = tasks.find((t:any)=>t.title.includes('Проверить условия'));
+      const result = await call('set_task_status',{id,version,status:'blocked'});
+      return result.tasks.find((t:any)=>t.id===id).status;
+    });
+    if (native !== null) assert.equal(native,'blocked');
+    console.log('WebMCP',native ?? 'HTML only');
+    const card = page.locator('article').filter({hasText:'Проверить условия'});
+    assert.equal(await page.locator('article').count(),2);
+    await card.locator('select').selectOption('done');
+    await card.locator('button').click();
+    await page.getByText('Статус сохранён').waitFor();
+    await page.close();
+    const t = await task(w,'Проверить условия');
+    assert.equal(t.fields.status,'done');
+    await change(w,'boris',{op:'patch',objectId:t.id,baseVersion:t.version,patch:{fields:{dueDate:'2027-03-01'}}});
+    const next = await context.newPage();
+    await next.goto(url);
+    await next.getByText('Готово · 2027-03-01 · Обновлено').waitFor({timeout:4000});
+    assert.deepEqual(errors,[]);
+    await context.close();
+  } finally {await w.stop();}
+});
+
+test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disconnects', async () => {
+  const w = await world();
+  try {
+    const anna = await phone(w, 'anna'),
+      guest = await phone(w, null, 390, 844),
+      remote = await phone(w, null, 390, 844);
+    await openProject(anna.page);
+    await anna.page.click('[aria-label="Пригласить участника"]');
+    await anna.page.waitForSelector('.compact button.action:enabled');
+    await guest.page.goto(await anna.page.inputValue('[aria-label="Ссылка-приглашение"]'));
+    await guest.page.click('.choice:text-is("ChatGPT")');
+    const page = guest.page;
+    let agent = remote.page;
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (s: string) => {
+            (window as any).copied = s;
+          },
+          readText: async () => (window as any).copied,
+        },
+      });
+    });
+    await page.click('.welcome .action');
+    await page.waitForSelector('.mostCode');
+    const prompt = await page.evaluate(() => navigator.clipboard.readText());
+    const url = prompt.match(/https?:\/\/[^ ]+/)![0];
+    assert.match(url, /\/most\/[a-f0-9-]{36}$/);
+    await agent.goto(url);
+    await agent.getByText('Получить код').click();
+    await agent.waitForSelector('p:has-text("действует 5 минут")');
+    const code = (await agent.locator('.pairing .codeRow').getAttribute('aria-label'))!;
+    assert.match(code, /^\d{8}$/);
+    await page.fill('.mostCode', '00000000');
+    await page.click('.welcome .action');
+    await page.waitForSelector('.welcome small:has-text("Код не подходит")');
+    await page.locator('.mostCode').evaluate((input, value) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', value.slice(0,4) + ' ' + value.slice(4));
+      input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+    }, code);
+    assert.equal(await page.inputValue('.mostCode'),code);
+    await page.click('.welcome .action');
+    await page.waitForSelector('.welcome h1:has-text("Ждём ассистента")');
+    await agent.click('.pairing .action');
+    await agent.waitForSelector('nav');
+    await page.waitForSelector('.welcome h1:has-text("Ассистент подключён")');
+    await page.click('.welcome .action');
+    await page.waitForSelector('.roster');
+    await page.goto(url);
+    await page.waitForSelector('nav');
+    await agent.close();
+    agent = await remote.context.newPage();
+    await agent.goto(url);
+    await agent.waitForSelector('nav');
+    const fresh = await phone(w, null, 360, 740);
+    await fresh.page.goto(url);
+    await fresh.page.getByText('Получить код').waitFor();
+    assert.equal(await fresh.page.locator('article').count(), 0);
+    await fresh.context.close();
+    assert.equal(await agent.locator('#access').isVisible(), false);
+    await agent.click('#create summary');
+    await agent.fill('[name=title]', 'Подготовить демо');
+    await agent.fill('[name=due]', '2027-01-21');
+    await agent.click('#new button');
+    await page.waitForSelector('article:has-text("Подготовить демо")');
+    await page.locator('article input').fill('2027-01-23');
+    await page.locator('article button').click();
+    await agent.waitForSelector('article:has-text("2027-01-23")');
+    await agent.click('#create summary');
+    await agent.selectOption('[name=type]', 'note');
+    await agent.fill('[name=title]', 'Показываем прототип с телефона');
+    await agent.fill('[name=body]', 'Сначала покажем перенос срока.');
+    await agent.click('#new button');
+    await agent.waitForSelector('article:has-text("Показываем прототип")');
+    await agent.fill('#search input', 'прототип');
+    await agent.click('#search button');
+    await agent.waitForSelector('h1:text-is("Поиск")');
+    await agent.waitForSelector('article:has-text("Показываем прототип")');
+    await agent.click('[data-mode=history]');
+    await agent.waitForSelector('article:has-text("Подготовить демо")');
+    assert.equal(await agent.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.click('#access summary');
+    page.once('dialog', (d) => d.accept());
+    await page.click('#revoke');
+    await agent.waitForSelector('button:text-is("Получить код")');
+    assert.equal(await agent.locator('article').count(), 0);
+    await Promise.all([anna.context.close(), guest.context.close(), remote.context.close()]);
+  } finally {
+    await w.stop();
+  }
 });

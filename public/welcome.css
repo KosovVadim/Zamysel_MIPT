@@ -55,10 +55,12 @@
   height: 56px;
 }
 .welcome h1 {
-  font-weight: 820;
-  letter-spacing: -1.15px;
-  font-size: clamp(27px, 8vw, 33px);
-  line-height: 1.13;
+  font-weight: 730;
+  letter-spacing: -0.5px;
+  font-size: clamp(22px, 6vw, 24px);
+  line-height: 1.2;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 .welcome p {
   margin: 14px auto 0;
@@ -177,13 +179,9 @@
   padding: 0;
   margin: auto 0;
 }
-.welcome.choosing h1 {
-  font-size: 28px;
-  letter-spacing: -0.7px;
-}
 .welcome.choosing h1 small {
-  font-size: clamp(17px, 5.1vw, 21px);
-  font-weight: 770;
+  font-size: clamp(16px, 4.5vw, 18px);
+  font-weight: 680;
   letter-spacing: -0.4px;
   margin: 0 0 7px;
 }
@@ -217,3 +215,69 @@
 .deadlineWatch { margin-top: 16px; }
 .deadlineWatch summary { padding: 12px; cursor: pointer; font-weight: 700; }
 .deadlineWatch textarea { width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 16px; font-size: 16px; }
+.welcome .manualMcp {font-weight:750;min-height:44px;background:white;border-radius:28px;color:#262626}
+.welcome .mostPrompt {background:#fff;color:#252525;border:0;border-radius:22px;width:100%;padding:14px 18px;font:inherit;}
+.welcome .mostPrompt[hidden]{display:none}
+.welcome .mostPrompt{margin-top:20px}
+
+.codeRow {
+  display:flex; align-items:center; gap:12px; position:relative;
+  width:min(100%,354px); margin:26px auto 0; isolation:isolate;
+}
+.codeRow>div {
+  flex:1; display:flex; justify-content:space-evenly; align-items:center;
+  background:#fff; border-radius:24px; padding:0 10px;
+  height:clamp(58px,8.2dvh,72px);
+  box-shadow:0 3px 18px #00000004;
+}
+.codeRow span {
+  display:grid; place-items:center; width:24%; height:60%;
+  font:800 clamp(23px,7vw,30px)/1 Mulish,sans-serif;
+  color:#37383c; font-variant-numeric:tabular-nums; border-radius:9px;
+}
+.codeRow span:empty:after {
+  content:''; width:9px; height:9px; border-radius:50%; background:#dcdde1;
+}
+.codeRow:focus-within span.cursor:empty:after {
+  width:3px; height:26px; background:#393a3e; border-radius:2px;
+}
+.codeRow:focus-within span.cursor:not(:empty) { box-shadow:inset 2px 0 #343538; }
+.codeRow:focus-within span.selected {background:#ffec9b}
+.codeRow:focus-within>div:has(.cursor),.codeRow:focus-within>div:has(.selected) {
+  box-shadow:inset 0 0 0 1.5px #45464a;
+}
+.codeRow input.mostCode {
+  position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0;
+  opacity:0; cursor:text; z-index:1; font-size:20px;
+}
+.welcome .codeTerms {max-width:340px;margin:0 auto 12px;line-height:1.4;font-size:13px}
+.welcome:has(.codeRow) section>small {color:#ab413b;font-size:14px}
+.welcome:has(.codeRow) .action { transition:opacity .22s ease }
+.welcome:has(.codeRow) .action:disabled {opacity:.43}
+.welcome.pairing {--muted:#67686b;--ink:#343539;--ease:cubic-bezier(.2,.7,.2,1);max-width:440px}
+.pairing :is(h1,p){margin-bottom:0}
+.pairing h1{margin-top:0}
+.pairing button {color:inherit}
+.pairing .icon {fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8}
+.pairing .action {background:#393a3e;color:white}
+.pairing .later,.pairing .copyCode {display:flex;align-items:center;justify-content:center;gap:8px;margin:auto;min-height:46px}
+.pairing .copyCode {margin-top:10px;font-weight:700}
+.pairing .copyCode svg {width:18px;height:18px}
+.pairing footer p:empty {display:none}
+.pairing footer p {margin:0 0 10px}
+#approve .codeRow {margin:0;background:#f6f6f6;border-radius:22px;padding:5px;gap:6px}
+#approve .codeRow>div {height:52px;border-radius:18px}
+#approve button {width:100%}
+@media(prefers-reduced-motion:no-preference){
+  .codeRow>div{animation:digitGroup .38s cubic-bezier(.2,.75,.3,1.2) both}
+  .codeRow>div+div{animation-delay:.07s}
+  @keyframes digitGroup{from{transform:translateY(9px) scale(.94);opacity:0}}
+}
+@media(max-height:650px){
+  .welcome:has(.codeRow) .welcomeArt{height:105px;margin-bottom:0}
+  .welcome:has(.codeRow) section{padding:6px 0}
+  .welcome:has(.codeRow) .codeRow{margin-top:14px}
+}
+@media(max-height:510px){
+  .welcome:has(.codeRow) .welcomeArt{height:0}
+}
