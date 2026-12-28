@@ -151,14 +151,20 @@ async function extract(request,question,prior,ranked,clauses) {
   const ids = /^\d{1,2}(?:\s*[,;]\s*\d{1,2})*\.?$/u.test(reply) ? reply.match(/\d+/g).map(Number) : []
   if (!ids.length || ids.some(n=>n<1 || n>options.length)) return {model,selected,answer:noEvidence}
   const chosen = new Set(ids.map(n=>options[n-1]))
-  // A small model can select only one clause. Complete a missing topic with a direct quote
-  // only when two distinct terms support it and the model has found evidence.
-  if (clauses.length>1) for (const clause of clauses) {
-    const words=terms(clause)
-    const matches=row=>overlap(words,terms(row.text))
-    if ([...chosen].some(row=>matches(row)>=2)) continue
-    const best=options.slice().sort((a,b)=>matches(b)-matches(a))[0]
-    if (matches(best)>=2) chosen.add(best)
+  // Only replace the model selection when each topic has a direct match.
+  // Prefer its choice when several sentences share the same terms.
+  if (clauses.length>1) {
+    const direct = new Set()
+    let complete = true
+    for (const clause of clauses) {
+      const words=terms(clause)
+      const matches=row=>overlap(words,terms(row.text))
+      const best=options.slice().sort((a,b)=>matches(b)-matches(a) || Number(chosen.has(b))-Number(chosen.has(a)))[0]
+      if (matches(best)>=2) direct.add(best)
+      else complete=false
+    }
+    if (complete) chosen.clear()
+    for (const row of direct) chosen.add(row)
   }
   // A direct match on a single topic can come with unrelated suggestions
   // from another document. Keep same-document details and synonym-only answers.
@@ -230,7 +236,7 @@ export function createMemory(db, request=model) {
     const prior=previous?.question?.trim().slice(0,300)
     const preferred=new Set(prior?previous.sourceIds:[])
     const all=docs.flatMap(passages)
-    const fingerprint=digest(['nano-rag-v4',question,focused,previous?.id,prior,[...preferred],all.map(c=>[c.hash,c.title,c.part])])
+    const fingerprint=digest(['nano-rag-v5',question,focused,previous?.id,prior,[...preferred],all.map(c=>[c.hash,c.title,c.part])])
     const hit=db.prepare('SELECT report FROM answers JOIN answer_keys USING(id) WHERE id=? AND fingerprint=?').get(id,fingerprint)
     if (hit) return hit.report
     const keys=terms(question), history=terms(prior||'')

@@ -1305,7 +1305,9 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     );
   function paint() {
     const focused = document.activeElement?.getAttribute?.('href'),
-      shelf = body.querySelector('.board')?.scrollLeft;
+      previousBoard = body.querySelector('.board'),
+      offsets = previousBoard && Array.from(previousBoard.children, lane => lane.scrollTop),
+      shelf = previousBoard?.scrollLeft;
     const total = state.reduce((n, s) => n + s.items.length, 0),
       partial = state.some((s) => s.nextCursor),
       create = view === memory ? ['shared_context'] : view.types.filter((t) => t !== 'skill');
@@ -1362,7 +1364,10 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         more(state[0]),
       ),
     );
-    if (kanban && shelf != null && body.querySelector('.board')) body.querySelector('.board').scrollLeft=shelf;
+    if (kanban && previousBoard && total) {
+      groups.scrollLeft = shelf;
+      offsets.forEach((y, i) => { if (groups.children[i]) groups.children[i].scrollTop = y; });
+    }
     if (focused) body.querySelector(`[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
   async function start() {
@@ -1964,8 +1969,8 @@ function openObject(p, id, depth) {
       h('h1', {}, o.title),
       ...o.sources.map(source),
       isTask ? quick() : '',
-      report && h('section',{class:'answer-card'},h('h2',{},'Ответ Инфобота'),h('p',{class:'text'},report.answer),
-        evidence(report,target=>openObject(p,target),o.title)),
+      report ? h('section',{class:'answer-card'},h('h2',{},'Ответ Инфобота'),h('p',{class:'text'},report.answer),
+        evidence(report,target=>openObject(p,target),o.title)) : '',
       ...Object.entries(def.fields)
         .filter(([k]) => !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '')
         .map(([k, f]) => h('section', {}, o.type === 'note' && k === 'body' ? null : h('h2', {}, f.label), value(p, f, o.fields[k]))),

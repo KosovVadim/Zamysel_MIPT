@@ -76,6 +76,14 @@ test('Инфобот, темы, цитаты, уточнение, общий к�
     await page.getByLabel('Статус · А когда?').selectOption('blocked');
     await page.locator('.board section[aria-label="Есть препятствие"] a').waitFor();
     assert.equal((await h.graph.get(h.anna,h.projectId,followup.id)).fields.status,'blocked');
+    await page.setViewportSize({width:360,height:740});
+    await page.locator('.board section[aria-label="Есть препятствие"] a').press('Enter');
+    await page.locator('.card h1').waitFor();
+    assert.doesNotMatch(await page.locator('.card').innerText(),/\b(false|undefined|null)\b/);
+    await page.goBack();
+    await page.locator('.board').waitFor();
+    assert.ok(await page.locator('.room > .middle').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    await page.setViewportSize({width:1280,height:840});
     await page.locator('.board a').filter({hasText:'Кто проверяет?'}).press('Enter');
     await page.getByText('В память проекта',{exact:true}).press('Enter');
     const form = page.locator('.sheet form');

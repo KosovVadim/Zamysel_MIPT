@@ -119,7 +119,7 @@ async function progress(task,completed,total){
   if(!r.ok)throw Error(r.error.code)
   task.version=r.version
 }
-async function documents() {
+async function documents(taskId) {
   const docs=[]
   let cursor,chars=0
   do{
@@ -129,6 +129,9 @@ async function documents() {
         item.fields.description==='Рассчитать объём архива с резервом по правилам проекта.'))continue
       if(docs.length>=500)throw Error('Corpus limit')
       const full=await api(project+'/objects/'+item.id)
+      // A reviewed answer remains useful for other questions. Do not let a
+      // retried job cite its own answer through a saved project memory.
+      if (item.type==='shared_context' && full.links.some(l=>l.relation==='context' && l.toId===taskId)) continue
       const parts=[full.fields.summary,full.fields.body,full.fields.description,full.fields.result]
       chars+=parts.join('').length
       if (chars>2000000) throw Error('Corpus limit')
@@ -188,7 +191,7 @@ async function tick() {
     if(indexing && !note)throw Error('Missing material')
     const report=indexing
       ? await indexNote(note,(completed,total)=>progress(task,completed,total))
-      : await answer(task.id,task.title,note?[note]:await documents(),Boolean(note),{previous})
+      : await answer(task.id,task.title,note?[note]:await documents(task.id),Boolean(note),{previous})
     await work(task,'done',report)
     console.log('done',task.id)
   }catch(err){
