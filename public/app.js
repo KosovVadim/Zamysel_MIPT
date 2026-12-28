@@ -2543,7 +2543,11 @@ async function guestSession(token) {
   return navigator.locks ? navigator.locks.request('zamysel-guest', start) : start();
 }
 async function inviteGate(token) {
-  gate('Приглашение', skeleton(2));
+  const pending = h('main', { class: 'welcome', role: 'status', 'aria-label': 'Загрузка проекта' });
+  root.replaceChildren(pending);
+  const delay = setTimeout(() => {
+    if (pending.isConnected) pending.append(h('section', {}, h('p', {}, 'Открываем проект…')));
+  }, 900);
   const leave = () => {
     sessionStorage.removeItem('invite');
     boot();
@@ -2573,6 +2577,8 @@ async function inviteGate(token) {
         e.code === 'NETWORK' ? 'Повторить' : 'Перейти в «Замысел»',
       ),
     );
+  } finally {
+    clearTimeout(delay);
   }
 }
 async function consentGate(id) {

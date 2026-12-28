@@ -533,7 +533,19 @@ test('Desktop invitation, MCP picker and direct pairing', async () => {
     page.setDefaultTimeout(10000);
     await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async(s:string)=>{(window as any).promptText=s;}}}));
     const pause = async (ms:number)=>{ if(process.env.RECORD_ONBOARDING) await page.waitForTimeout(ms); };
-    await page.goto(invite);
+    let resume!: () => void;
+    const pending = new Promise<void>(resolve => { resume = resolve; });
+    await page.route('**/invites/preview', async route => {
+      await pending;
+      await route.continue();
+    });
+    try {
+      await page.goto(invite);
+      await page.getByRole('status', {name:'Загрузка проекта'}).waitFor({state:'attached'});
+      assert.equal(await page.locator('.gate, .skeleton').count(),0);
+      await page.getByText('Открываем проект…').waitFor();
+      assert.equal(await page.locator('.gate, .skeleton').count(),0);
+    } finally { resume(); }
     await page.waitForSelector('.manualMcp');
     const rect = await page.locator('.welcome').boundingBox();
     assert.ok(rect && rect.width<=480 && Math.abs(rect.x+rect.width/2-size.width/2)<2 && Math.abs(rect.y+rect.height/2-size.height/2)<2);
