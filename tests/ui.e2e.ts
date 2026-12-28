@@ -439,8 +439,12 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     await page.click('.welcome .action');
     await page.waitForSelector('.mostCode');
     const prompt = await page.evaluate(() => navigator.clipboard.readText());
-    const url = prompt.match(/https?:\/\/[^ ]+/)![0];
-    assert.match(url, /\/most\/[a-f0-9-]{36}$/);
+    const link = new URL(prompt.match(/https?:\/\/\S+/)![0]);
+    assert.equal(link.origin, w.origin);
+    assert.match(link.pathname, /^\/most\/[a-f0-9-]{36}$/);
+    assert.equal(link.search, '?html=pair');
+    // The interactive browser uses the same project path without the agent-only rendering mode.
+    const url = link.origin + link.pathname;
     await agent.goto(url);
     await agent.getByText('Получить код').click();
     await agent.waitForSelector('p:has-text("действует 5 минут")');
