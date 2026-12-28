@@ -32,11 +32,11 @@ const admin = new Set(['updateProject','extendSchema','trustedSources','invite',
 const upload = z.strictObject({name:z.string().trim().min(1).max(200),text:z.string().min(1).max(200000),
   mime:z.enum(['text/plain','text/markdown']).default('text/markdown'),requestId:z.string().min(1).max(100)});
 export const toolNames = [...Object.keys(routes),'uploadText'];
-export function available(owner:boolean) {
+export function availableMostTools(owner:boolean) {
   return toolNames.filter(name=>owner || !admin.has(name));
 }
-export function definition(name:string,owner:boolean) {
-  if (!available(owner).includes(name)) throw new Fault(403,'PROJECT_SCOPE','Нет доступа к операции.');
+export function mostToolDefinition(name:string,owner:boolean) {
+  if (!availableMostTools(owner).includes(name)) throw new Fault(403,'PROJECT_SCOPE','Нет доступа к операции.');
   if (name==='uploadText') return {route:null,summary:'Сохранить текст или Markdown',schema:upload};
   const route = routes[name as keyof typeof routes];
   const endpoint:Endpoint = endpoints[route];
@@ -50,7 +50,7 @@ export function definition(name:string,owner:boolean) {
   }
   return {route,summary:endpoint.summary,schema:z.strictObject(shape)};
 }
-export const describe = (name:string,owner:boolean) => {
-  const {summary,schema}=definition(name,owner);
+export const describeMostTool = (name:string,owner:boolean) => {
+  const {summary,schema}=mostToolDefinition(name,owner);
   return {name,summary,input:z.toJSONSchema(schema,{io:'input',unrepresentable:'any'})};
 };

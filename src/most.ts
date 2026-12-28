@@ -1,4 +1,4 @@
-import {available,definition,describe} from './most-tools.ts';
+import {availableMostTools as available,mostToolDefinition as definition,describeMostTool as describe} from "./most-tools.ts";
 import type {EndpointKey} from './contract.ts';
 // MOST/1. Keep the delivery cursor independent of HTTP validators and list pagination.
 import { createHash } from 'node:crypto';

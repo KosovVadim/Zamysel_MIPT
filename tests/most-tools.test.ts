@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setup} from './helpers.ts';
 import {createApp} from '../src/app.ts';
-import {describe,toolNames} from '../src/most-tools.ts';
+import {describeMostTool,toolNames} from '../src/most-tools.ts';
 
 test('MOST: default, expanded, member and child grants',async()=>{
   const w=await setup(), origin='http://localhost', path='/most/'+w.projectId;
@@ -28,7 +28,7 @@ test('MOST: default, expanded, member and child grants',async()=>{
     return response.headers.get('set-cookie')!.split(';')[0];
   };
   try {
-    for(const name of toolNames) assert.equal(describe(name,true).input.type,'object');
+    for(const name of toolNames) assert.equal(describeMostTool(name,true).input.type,'object');
     const owner='zamysel_session='+await w.access.openSession(w.anna.userId);
     const member='zamysel_session='+await w.access.openSession(w.boris.userId);
     const basic=await pair(owner), full=await pair(owner,true), guest=await pair(member,true);
