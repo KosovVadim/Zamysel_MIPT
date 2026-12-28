@@ -251,6 +251,52 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     meta.op = 'most';
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response(null, { status: 405, headers });
     const deviceName = (secure ? '__Host-' : '') + 'most_' + id;
+    // Explicit cookie-free, read-only HTML transport for agents with URL fetch only.
+    if (!path.endsWith('/device') && url.searchParams.has('html')) {
+      headers.set('Content-Type', 'text/html; charset=utf-8');
+      headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      const escape = (value: string) => value.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+      const page = (body: string, status = 200) => new Response(request.method === 'HEAD' ? null :
+        '<!doctype html><html lang="ru"><meta charset="utf-8"><title>МОСТ</title><main>'+body+'</main></html>', {status,headers});
+      if (request.method === 'HEAD') return page('');
+      if (request.method !== 'GET') return page('Только чтение.',405);
+      const mode = url.searchParams.get('html');
+      if (mode === 'pair') {
+        rate('pair:' + meta.ip, 15, 300);
+        let key = '';
+        const response = await device(app,id,undefined,{action:'pair'},new Headers(),value=>{key=value;});
+        const data = await response.json() as {code:string};
+        const href = path+'?html=read&grant='+encodeURIComponent(key);
+        return page('<h1>Код подключения: '+escape(data.code)+'</h1><p>Передайте код пользователю для подтверждения в Замысле. Код действует 5 минут. Сохраните ссылку в секрете.</p><a href="'+escape(href)+'">Проверить подключение</a>');
+      }
+      if (mode !== 'read') return page('Неизвестный режим.',400);
+      const grant = url.searchParams.get('grant') || '';
+      if (!grant || grant.length > 256) return page('Откройте ссылку получения кода.',401);
+      let user;
+      try { user = await pairedUser(app,id,grant); }
+      catch (e) {
+        if (!(e instanceof Fault) || e.status !== 401) throw e;
+        return page('<h1>Ожидание подтверждения или доступ истёк</h1><p>Повторно откройте этот адрес после подтверждения кода.</p>',401);
+      }
+      rate('user:' + user.userId,600,60);
+      const action = url.searchParams.get('action') || 'mine';
+      if (!['mine','tasks','notes','context','search','get','history'].includes(action)) return page('Действие недоступно.',403);
+      const raw: Record<string,string> = {action};
+      for (const field of ['id','text','page']) {
+        const value = url.searchParams.get(field);
+        if (value !== null) raw[field]=value;
+      }
+      const result = await most(app,{userId:user.userId,channel:'web'},id,raw,'',meta.traceId,
+        new Request(origin+path),new Headers(),false,false,async()=>{throw notFound();});
+      const data = await result.json() as {result:unknown};
+      if (action !== 'context' && !user.active) {
+        const ttvMs = await activate(app,grant,id);
+        if (ttvMs !== undefined) log({op:'most.activated',ttvMs});
+      }
+      const link = (action: string, extra = '') => escape(path+'?html=read&grant='+encodeURIComponent(grant)+'&action='+action+extra);
+      const next = (data.result as {nextCursor?:string}|null)?.nextCursor;
+      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['mine','tasks','notes','context','history'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav><p>Для поиска добавьте action=search и text; для объекта action=get и id.</p><pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next))+'">Следующая страница</a>':''));
+    }
     if (path.endsWith('/device')) {
       sameOrigin(request);
       if (request.method !== 'POST') throw notFound();
