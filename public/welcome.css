@@ -283,8 +283,7 @@
 @media (min-width:960px) {
   .welcome:not(.pairing) {
     width:460px; max-width:calc(100vw - 48px); height:min(730px, 100dvh - 48px);
-    padding:20px 28px 18px; border-radius:36px; background:var(--bg);
-    box-shadow:0 12px 54px rgb(0 0 0 / 6%),0 0 0 100vmax var(--surface);
+    padding:20px 28px 18px;
   }
   .welcome:not(.pairing) header button {width:48px;height:48px;min-height:48px}
   .welcome:not(.pairing) .welcomeArt {height:clamp(112px,22dvh,185px)}

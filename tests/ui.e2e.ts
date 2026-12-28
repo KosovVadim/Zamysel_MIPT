@@ -534,7 +534,12 @@ test('Desktop invitation, MCP picker and direct pairing', async () => {
     const pause = async (ms:number)=>{ if(process.env.RECORD_ONBOARDING) await page.waitForTimeout(ms); };
     await page.goto(invite);
     await page.waitForSelector('.manualMcp');
-    const rect = await page.locator('.welcome').boundingBox();
+    const panel = page.locator('.welcome');
+    const rect = await panel.boundingBox();
+    assert.deepEqual(await panel.evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.backgroundColor, css.boxShadow, css.borderRadius];
+    }), ['rgba(0, 0, 0, 0)', 'none', '0px']);
     assert.ok(rect && rect.width<=480 && Math.abs(rect.x+rect.width/2-size.width/2)<2 && Math.abs(rect.y+rect.height/2-size.height/2)<2);
     await pause(1800);
     await page.click('.manualMcp');
