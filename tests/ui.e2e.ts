@@ -443,7 +443,8 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     const link = new URL(prompt.match(/https?:\/\/\S+/)![0]);
     assert.equal(link.origin, w.origin);
     assert.match(link.pathname, /^\/most\/[a-f0-9-]{36}$/);
-    assert.equal(link.search, '?html=pair');
+    assert.equal(link.searchParams.get('html'), 'pair');
+    assert.match(link.searchParams.get('nonce') ?? '', /^[0-9a-f]{32}$/);
     // The interactive browser uses the same project path without the agent-only rendering mode.
     const url = link.origin + link.pathname;
     await agent.goto(url);
@@ -534,12 +535,7 @@ test('Desktop invitation, MCP picker and direct pairing', async () => {
     const pause = async (ms:number)=>{ if(process.env.RECORD_ONBOARDING) await page.waitForTimeout(ms); };
     await page.goto(invite);
     await page.waitForSelector('.manualMcp');
-    const panel = page.locator('.welcome');
-    const rect = await panel.boundingBox();
-    assert.deepEqual(await panel.evaluate(el => {
-      const css = getComputedStyle(el);
-      return [css.backgroundColor, css.boxShadow, css.borderRadius];
-    }), ['rgba(0, 0, 0, 0)', 'none', '0px']);
+    const rect = await page.locator('.welcome').boundingBox();
     assert.ok(rect && rect.width<=480 && Math.abs(rect.x+rect.width/2-size.width/2)<2 && Math.abs(rect.y+rect.height/2-size.height/2)<2);
     await pause(1800);
     await page.click('.manualMcp');

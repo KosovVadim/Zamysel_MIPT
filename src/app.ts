@@ -252,22 +252,24 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response(null, { status: 405, headers });
     const deviceName = (secure ? '__Host-' : '') + 'most_' + id;
     // Explicit cookie-free, read-only HTML transport for agents with URL fetch only.
-    if (!path.endsWith('/device') && url.searchParams.has('html')) {
+    if (!path.endsWith('/device') && (url.searchParams.has('html') || url.searchParams.has('grant'))) {
       headers.set('Content-Type', 'text/html; charset=utf-8');
       headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      headers.set('Referrer-Policy','no-referrer');
       const escape = (value: string) => value.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
       const page = (body: string, status = 200) => new Response(request.method === 'HEAD' ? null :
         '<!doctype html><html lang="ru"><meta charset="utf-8"><title>МОСТ</title><main>'+body+'</main></html>', {status,headers});
       if (request.method === 'HEAD') return page('');
       if (request.method !== 'GET') return page('Только чтение.',405);
-      const mode = url.searchParams.get('html');
+      const mode = url.searchParams.get('html') ?? 'read';
+      meta.op = mode === 'pair' ? 'most.html.pair' : 'most.html.read';
       if (mode === 'pair') {
         rate('pair:' + meta.ip, 15, 300);
         let key = '';
         const response = await device(app,id,undefined,{action:'pair'},new Headers(),value=>{key=value;});
         const data = await response.json() as {code:string};
-        const href = path+'?html=read&grant='+encodeURIComponent(key);
-        return page('<h1>Код подключения: '+escape(data.code)+'</h1><p>Передайте восьмизначный код пользователю для подтверждения в Замысле. Код действует 5 минут.</p><p>После подтверждения откройте точный URL ссылки ниже обычным веб-поиском (GET). Не обновляйте текущую страницу и не открывайте повторно ?html=pair: это создаёт новое подключение. Используйте ту же ссылку проверки для всех последующих запросов. Не передавайте секретную ссылку пользователю или третьим лицам.</p><a href="'+escape(href)+'">Проверить подключение / открыть проект после подтверждения</a><p>URL для агента: <code>'+escape(origin+href)+'</code></p>');
+        const href = origin+path+'?grant='+encodeURIComponent(key);
+        return page('<h1>Код подключения: '+escape(data.code)+'</h1><p>Покажи только код. Он действует 5 минут. Дождись подтверждения от пользователя. Не обновляй эту страницу.</p><p>После подтверждения перейди по ссылке «Открыть проект» ниже. Не отправляй адрес в поисковую строку и не показывай его пользователю.</p><a href="'+escape(href)+'">Открыть проект</a><p>URL для агента: <code>'+escape(href)+'</code></p>');
       }
       if (mode !== 'read') return page('Неизвестный режим.',400);
       const grant = url.searchParams.get('grant') || '';
@@ -287,7 +289,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         if (value !== null) raw[field]=value;
       }
       const ctx = {userId:user.userId,channel:'web' as const};
-      const link = (action: string, extra = '') => escape(path+'?html=read&grant='+encodeURIComponent(grant)+'&action='+action+extra);
+      const link = (action: string, extra = '') => escape(path+'?grant='+encodeURIComponent(grant)+'&action='+action+extra);
       let data: {result:unknown};
       try {
         if (action === 'overview' || (action === 'search' && !raw.text?.trim())) {

@@ -496,7 +496,11 @@ test('MOST HTML: cookie-free pairing, approval, read scope and revocation', asyn
   await owner.call('POST','/auth/signup',{login:'html-most-owner',name:'HTML owner',password:'пароль-для-теста'});
   const {id} = await owner.call('POST','/projects',{name:'HTML private project',requestId:'html-new'});
   const path = '/most/'+id;
-  const pair = await anon.raw('GET',path+'?html=pair');
+  await owner.call('POST','/projects/'+id+'/mutations',{operations:[
+    {requestId:'html-note',op:'create',object:{type:'note',title:'Привет, мир',fields:{body:'Проверка'}}},
+    {requestId:'html-task',op:'create',object:{type:'task',title:'Сдать проект',fields:{status:'todo'}}}
+  ]});
+  const pair = await anon.raw('GET',path+'?html=pair&nonce='+randomUUID());
   assert.equal(pair.status,200);
   assert.match(pair.headers.get('content-type')!,/text\/html/);
   assert.match(pair.headers.get('cache-control')!,/no-store/);
@@ -505,10 +509,30 @@ test('MOST HTML: cookie-free pairing, approval, read scope and revocation', asyn
   const html = await pair.text();
   assert.ok(!html.includes('HTML private project'));
   const code = /Код подключения: (\d{8})/.exec(html)![1];
-  const href = /href="([^"]+)"/.exec(html)![1].replaceAll('&amp;','&');
+  const absolute = /href="([^"]+)"/.exec(html)![1];
+  assert.equal(absolute, /<code>([^<]+)<\/code>/.exec(html)![1]);
+  const url = new URL(absolute);
+  assert.equal(url.origin,origin);
+  assert.equal(url.pathname,path);
+  assert.deepEqual([...url.searchParams.keys()], ['grant']);
+  const href = url.pathname+url.search;
+  const other = await (await anon.raw('GET',path+'?html=pair&nonce='+randomUUID())).text();
+  const otherUrl = new URL(/href="([^"]+)"/.exec(other)![1]);
+  assert.notEqual(otherUrl.href,absolute);
   assert.equal((await anon.raw('GET',href)).status,401);
   const approved = await owner.raw('POST',path+'/device',{action:'approve',code});
   assert.equal(approved.status,200);
+  const overview = await fetch(absolute);
+  assert.equal(overview.status,200);
+  const body = await overview.text();
+  assert.match(body,/HTML private project/);
+  assert.match(body,/Привет, мир/);
+  assert.match(body,/Сдать проект/);
+  assert.equal((await fetch(otherUrl)).status,401);
+  assert.equal((await anon.raw('GET',href.replace('?grant=', '?html=read&grant='))).status,200);
+  assert.equal((await anon.raw('GET',href+'&action=search&text=')).status,200);
+  const status = await owner.raw('POST',path+'/device',{action:'status',code:(await approved.json()).pairingId});
+  assert.equal((await status.json()).state,'connected');
   const read = await anon.raw('GET',href+'&action=context');
   assert.equal(read.status,200);
   assert.match(await read.text(),/HTML private project/);
