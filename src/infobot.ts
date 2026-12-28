@@ -47,7 +47,8 @@ export async function chatScope(db: Database, taskId: string) {
 
 export async function chat(db: Database, graph: Graph, token: string, session: () => Promise<string>,
   body: unknown, _traceId: string,
-  projectId = infobotConfig().projectId, nodeId = infobotConfig().nodeId) {
+  projectId = infobotConfig().projectId, nodeId = infobotConfig().nodeId,
+  chargeQueue?: (kind: 'question' | 'material') => void) {
   const [owner] = await db.query<{ user_id: string; memory: string }>(
     `select m.user_id, n.fields->>'memory' as memory from memberships m
      join objects n on n.project_id=m.project_id and n.id=$2 and n.deleted_at is null and n.type='node'
@@ -98,6 +99,8 @@ export async function chat(db: Database, graph: Graph, token: string, session: (
       if (!note) throw notFound();
       materialTitle = note.title;
     }
+    // Only authorized, validated submissions can consume the shared queue budget.
+    chargeQueue?.(adding || reindex ? 'material' : 'question');
     submitted = await graph.atomic(ctx, projectId, async once => {
       let materialId = focus;
       if (adding) {

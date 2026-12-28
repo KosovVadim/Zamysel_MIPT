@@ -204,9 +204,17 @@ const running=t=>['todo','doing'].includes(t.status)
 function indexing(){
   const job=data.indexes.find(t=>t.materialId===focusNote.value)
   const note=data.notes.find(n=>n.id===focusNote.value)
-  el('ingest').hidden=!note
+  const unavailable=!!focusNote.value&&!note
+  el('ingest').hidden=!focusNote.value
   el('reindex').hidden=true
-  ready=!job
+  ready=!job&&!unavailable
+  if(unavailable) {
+    el('noteName').textContent='Материал недоступен'
+    el('phase').dataset.state='unknown'
+    el('phase').textContent='Отправка приостановлена'
+    el('metrics').textContent='Выберите другой материал или явно укажите «Весь проект».'
+    el('progress').hidden=el('askNote').hidden=true
+  }
   if(note && !job) {
     el('noteName').textContent=note.title
     el('phase').dataset.state='unknown'
@@ -215,7 +223,7 @@ function indexing(){
     el('progress').hidden=el('askNote').hidden=true
     el('reindex').hidden=false
   }
-  if(job){
+  if(note && job){
     let info={}
     try{info=JSON.parse(job.result)||{}}catch{}
     ready=job.status==='done'&&info.source===job.materialId&&info.version===job.version&&info.total>0&&info.completed===info.total
@@ -237,8 +245,8 @@ function indexing(){
     el('askNote').hidden=!ready
     el('reindex').hidden=ready||running(job)
   }
-  field.placeholder=note?'Спросите по материалу «'+note.title+'»…':'Спросите о материалах проекта…'
-  el('examples').hidden=!!note||!!replyTo
+  field.placeholder=unavailable?'Сначала выберите область поиска…':note?'Спросите по материалу «'+note.title+'»…':'Спросите о материалах проекта…'
+  el('examples').hidden=!!focusNote.value||!!replyTo
   submit.disabled=sending||!ready||!data.active
   el('reindex').disabled=el('addNote').disabled=sending||!data.active
 }
@@ -272,10 +280,14 @@ async function load(body={}){
     if(!data.tasks.some(t=>t.id===selected))selected=data.tasks[0]?.id
     history.replaceChildren(...data.tasks.map(t=>new Option(statuses[t.status]+' · '+t.title,t.id)))
     focusNote.replaceChildren(new Option('Весь проект',''),...data.notes.map(t=>new Option(t.title,t.id)))
-    if(previous&&data.notes.some(t=>t.id===previous))focusNote.value=previous
-    else if(previous) {
-      reply()
-      el('error').textContent='Выбранный материал больше недоступен. Проверьте область поиска.'
+    if(previous) {
+      // Never widen a draft to the whole project when a poll loses its source.
+      if(!data.notes.some(t=>t.id===previous)) {
+        const missing=new Option('Материал недоступен',previous)
+        missing.disabled=true
+        focusNote.append(missing)
+      }
+      focusNote.value=previous
     }
     watched=focusNote.value
     draw()

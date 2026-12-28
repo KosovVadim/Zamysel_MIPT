@@ -248,12 +248,13 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         sameOrigin(request);
         rate('bot-read:'+meta.ip, 150, 60);
         const body = await json(request, 30000);
-        if (body?.question !== undefined || body?.material !== undefined || body?.reindexId !== undefined) {
+        if (body?.question !== undefined || body?.material !== undefined || body?.reindexId !== undefined)
           rate('bot-ask:'+meta.ip, 6, 60);
-          rate('bot-queue', 30, 600);
-          if (body.material !== undefined || body.reindexId !== undefined) rate('bot-material', 10, 600);
-        }
-        const data = await chat(o.db, graph, request.headers.get('X-Chat-Key') ?? '', () => access.sessionUser(cookie(request)), body, meta.traceId);
+        const data = await chat(o.db, graph, request.headers.get('X-Chat-Key') ?? '', () => access.sessionUser(cookie(request)),
+          body, meta.traceId, bot.projectId, bot.nodeId, kind => {
+            if (kind === 'material') rate('bot-material', 10, 600);
+            rate('bot-queue', 30, 600);
+          });
         response = Response.json(data, { headers: { ...SECURITY, 'Cache-Control':'no-store' } });
       }
       else if ((path === '/invite.png' || (path === '/' && url.searchParams.has('card'))) && ['GET','HEAD'].includes(request.method)) {

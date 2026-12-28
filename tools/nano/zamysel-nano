@@ -17,13 +17,39 @@ model() {
 start_service() {
     model chat -m /chat.gguf --port 18311 -t 4 -c 2048 --no-warmup
     model vectors -m /e5.gguf --embedding --pooling mean --port 18312 -t 3 -c 1024
-    procd_open_instance queue
+    # Resolve the release before configuring procd. A reload replaces only the
+    # affected consumers and keeps the shared model processes warm.
+    local release
+    release=$(readlink -f /opt/zamysel/railway/current 2>/dev/null)
+    if [ -f "$release/tools/nano/agent.mjs" ]; then
+        consumer queue 61043 "$release" tools/nano/agent.mjs
+        if [ -f /opt/zamysel/railway/editor/worker.env ]; then
+            consumer editor 61047 "$release" --env-file=/opt/zamysel/railway/editor/worker.env scripts/worker.ts --watch
+        fi
+    else
+        consumer queue 61043 "$base" agent.mjs
+    fi
+}
+
+consumer() {
+    local name="$1" uid="$2" dir="$3"
+    shift 3
+    procd_open_instance "$name"
     procd_set_param command /bin/sh -c '
         umask 077
-        export STATE_DIRECTORY="$1/var/lib/zamysel-nano/state"
-        exec /usr/sbin/chroot --userspec=61043:61043 / "$1/lib/ld-musl-aarch64.so.1" --library-path "$1/lib:$1/usr/lib" "$1/usr/bin/node" --no-warnings "$1/var/lib/zamysel-nano/agent.mjs"
-    ' nano "$root"
+        root="$1"
+        uid="$2"
+        cd "$3" || exit 1
+        shift 3
+        for locale in "$root"/usr/share/icu/*; do
+            [ ! -d "$locale" ] || export ICU_DATA="$locale"
+        done
+        export STATE_DIRECTORY="$root/var/lib/zamysel-nano/state"
+        exec /usr/sbin/chroot --skip-chdir --userspec="$uid:$uid" / "$root/lib/ld-musl-aarch64.so.1" \
+            --library-path "$root/lib:$root/usr/lib" "$root/usr/bin/node" --no-warnings "$@"
+    ' nano "$root" "$uid" "$dir" "$@"
     procd_set_param respawn 3600 10 0
+    procd_set_param term_timeout 20
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance

@@ -15,6 +15,7 @@ test('Инфобот, темы, цитаты, уточнение, общий к�
   const guest = randomUUID();
   const nodeId = (await h.create(h.anna,'node','Nano',{memory:'Не выдавать гостям'})).objectId;
   const noteId = (await h.create(h.anna,'note','Регламент',{body:'Проверяет Анна.'})).objectId;
+  const temporary = await h.create(h.anna,'note','Черновик',{body:'Временный материал.'});
   const config = { INFOBOT_PROJECT_ID:h.projectId, INFOBOT_NODE_ID:nodeId, INFOBOT_GUEST_HASH:sha(guest) };
   for (const [k,v] of Object.entries(config)) {
     const old = process.env[k];
@@ -68,6 +69,23 @@ test('Инфобот, темы, цитаты, уточнение, общий к�
     const followup = await h.graph.get(h.anna,h.projectId,await page.locator('#history').inputValue());
     assert.ok(followup.links.some(l=>l.toId===objectId&&l.relation==='mentions'));
     assert.ok(followup.links.some(l=>l.toId===noteId&&l.relation==='about'));
+    // Polling must not expand a question to the entire project if the chosen source disappears.
+    const scope=page.locator('#focusNote'), field=page.getByLabel('Вопрос по проекту');
+    await scope.selectOption(temporary.objectId);
+    await field.fill('Вопрос по черновику');
+    await h.ok(h.anna,{op:'delete',objectId:temporary.objectId,baseVersion:temporary.version});
+    for(let i=0;i<2;i++) {
+      const refreshed=page.waitForResponse(r=>r.url()===origin+'/infobot');
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      await refreshed;
+      await page.getByText('Отправка приостановлена').waitFor();
+      assert.equal(await scope.inputValue(),temporary.objectId);
+      assert.ok(await page.getByLabel('Отправить').isDisabled());
+    }
+    await field.press('Enter');
+    assert.equal(await field.inputValue(),'Вопрос по черновику');
+    await scope.selectOption('');
+    assert.ok(await page.getByLabel('Отправить').isEnabled());
     await page.context().addCookies([{url:origin,name:'zamysel_session',value:await app.access.openSession(h.anna.userId)}]);
     await page.setViewportSize({width:1280,height:840});
     await page.goto(origin+'/#/p/'+h.projectId);
@@ -101,6 +119,16 @@ test('Инфобот, темы, цитаты, уточнение, общий к�
     await page.locator('.memory-block a').filter({hasText:'Кто проверяет?'}).waitFor();
     const material = (await h.graph.list(h.anna,{mode:'list',projectId:h.projectId,filters:{types:['shared_context']}})).items[0];
     assert.ok((await h.graph.get(h.anna,h.projectId,material.id)).links.some(l=>l.toId===objectId&&l.relation==='context'));
+    // Rejected submissions are limited per IP without consuming either shared quota.
+    const post = (ip:number,key:string,reindexId:string)=>app.fetch(new Request(origin+'/infobot',{
+      method:'POST',headers:{origin,'Content-Type':'application/json','X-Chat-Key':key},
+      body:JSON.stringify({requestId:randomUUID(),reindexId})
+    }),{incoming:{socket:{remoteAddress:'127.0.0.'+ip}}});
+    for(let i=0;i<30;i++) {
+      const response = i%2 ? await post(i+2,'invalid',noteId) : await post(i+2,guest,'invalid');
+      assert.equal(response.status,i%2?404:422);
+    }
+    assert.equal((await post(40,guest,noteId)).status,200);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });

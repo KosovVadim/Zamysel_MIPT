@@ -177,3 +177,11 @@ test('Краткий режим передаёт задание, память и
   packet.task!.fields.description='Я'.repeat(1000);
   assert.throws(()=>briefContext(packet),/сократите задание/);
 });
+
+test('Специальный транспорт Nano для Railway нельзя применить к другому серверу', async () => {
+  await assert.rejects(worker({
+    PUBLIC_URL: 'https://example.org', WORKER_RAILWAY_TLS: '1', WORKER_MODEL: 'test',
+    WORKER_PROJECT: randomUUID(), WORKER_NODE: randomUUID(), WORKER_LOGIN: 'nano',
+    WORKER_PASSWORD: 'example', WORKER_MODEL_URL: 'http://localhost:18311/v1/chat/completions',
+  }), /только на основном сайте/);
+});

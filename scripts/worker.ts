@@ -1,4 +1,6 @@
 // Отдельный процесс для текстовых задач. Адрес модели и вход задаёт оператор, не карточка проекта.
+import { request as httpsRequest } from 'node:https';
+import { checkServerIdentity } from 'node:tls';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -11,6 +13,7 @@ const config = z.object({
   PUBLIC_URL: z.url().default('http://localhost:3000'),
   WORKER_FORMAT: z.enum(['text', 'plan', 'brief']).default('text'),
   WORKER_CONTEXT_CHARS: z.coerce.number().int().min(8000).max(64000).default(64000),
+  WORKER_RAILWAY_TLS: z.enum(['0', '1']).default('0'),
   WORKER_PROJECT: z.uuid().toLowerCase(), WORKER_NODE: z.uuid().toLowerCase(),
   WORKER_LOGIN: z.string().trim().min(1), WORKER_PASSWORD: z.string().min(1),
   WORKER_MODEL_URL: z.url(), WORKER_MODEL: z.string().trim().min(1),
@@ -58,6 +61,34 @@ class ApiFailure extends Error {
 }
 const transient = (e: unknown) => e instanceof ApiFailure && (!e.status || e.status === 429 || e.status >= 500);
 
+// On the Nano uplink TLS stalls during SNI negotiation with this Railway edge.
+// Keep normal CA validation and check the full DNS name against the certificate.
+// Never follow redirects with the worker credentials.
+const railwayOrigin = 'https://zamysel-production.up.railway.app';
+async function railwayRequest(url: string, init: { method: string; signal: AbortSignal; headers: Record<string,string>; body?: string }) {
+  const target = new URL(url);
+  if (target.origin !== railwayOrigin) throw new Error('Проверьте адрес сервера Railway.');
+  return new Promise<Response>((resolve, reject) => {
+    const req = httpsRequest(target, {
+      method: init.method, headers: init.headers, signal: init.signal, servername: '', rejectUnauthorized: true,
+      checkServerIdentity: (_, cert) => checkServerIdentity(target.hostname, cert),
+    }, response => {
+      const chunks: Buffer[] = [];
+      response.on('error', reject);
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        const headers = new Headers();
+        for (const cookie of response.headers['set-cookie'] ?? []) headers.append('set-cookie', cookie);
+        try {
+          resolve(new Response(chunks.length ? Buffer.concat(chunks) : null, { status: response.statusCode, headers }));
+        } catch (e) { reject(e); }
+      });
+    });
+    req.on('error', reject);
+    req.end(init.body);
+  });
+}
+
 export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: AbortSignal, check = false) {
   if (check && watch) throw new Error('Выберите один режим запуска, --watch или --check.');
   const values = config.safeParse(env);
@@ -68,11 +99,14 @@ export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: Abo
     throw new Error('Укажите PUBLIC_URL без пути и оба адреса без учётных данных, параметров и фрагмента.');
   if (!local(model) || !['http:', 'https:'].includes(model.protocol)) throw new Error('Модель должна работать на localhost.');
   if (server.protocol !== 'https:' && !(local(server) && server.protocol === 'http:')) throw new Error('Для удалённого сервера нужен HTTPS.');
+  if (options.WORKER_RAILWAY_TLS === '1' && server.origin !== railwayOrigin)
+    throw new Error('Режим WORKER_RAILWAY_TLS разрешён только на основном сайте Замысла.');
+  const transport = options.WORKER_RAILWAY_TLS === '1' ? railwayRequest : fetch;
   const project = '/projects/' + options.WORKER_PROJECT, nodeId = options.WORKER_NODE;
   const node = project + '/nodes/' + nodeId;
   let cookie = '', login: Promise<unknown> | undefined;
   async function request(path: string, body?: object) {
-    const response = await fetch(server.origin + '/api/v1' + path, {
+    const response = await transport(server.origin + '/api/v1' + path, {
       method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(20000),
       headers: { origin: server.origin, cookie, 'content-type': 'application/json' },
       body: body && JSON.stringify(body),
