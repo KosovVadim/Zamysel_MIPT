@@ -85,22 +85,21 @@ describe('интерфейс', { concurrency: 4 }, () => {
     } finally { await w.stop(); }
   });
 
-  test('панель нод, шаблон, общая память, материалы и назначение задачи', async () => {
+  test('Меню проекта и работа с нодой по прямой ссылке', async () => {
     const w = await world();
     try {
       const { page, errors } = await phone(w, 'anna', 1366, 920);
       await page.click('.hub .projectList button:has-text("ОСП МФТИ")');
-      await page.click('.room .projectList button[aria-current]');await page.waitForTimeout(450);await page.click('.popover button:text-is("Ноды")');
-      await page.waitForSelector('.machine');
-      await page.click('button:text-is("Новая нода")');
-      await page.click('.sheet button:has-text("Веб-разработка")');
+      await page.waitForSelector('.segments [aria-current]');
+      await page.click('.room .projectList button[aria-current]');
+      await page.waitForSelector('.popover');
+      assert.doesNotMatch(await page.innerText('.popover'), /Ноды|Память|Канбан|Граф знаний/);
+      await back(page);
+      const { results: [node] } = await change(w, 'anna', {op:'create',object:{type:'node',title:'Фронтенд',fields:{agent:'Codex',memory:'Дизайн согласован'}}});
+      assert.ok(node.ok);
+      const url = '/#/p/'+w.demo.projectId+'/o/'+node.objectId;
+      await page.goto(url);
       const create = page.locator('.sheet form');
-      await create.locator('[name=title]').fill('Фронтенд');
-      await create.locator('summary:text-is("Подробнее")').click();
-      assert.equal(await create.locator('[name=agent]').inputValue(), 'Codex');
-      await create.locator('[name=memory]').fill('Дизайн согласован');
-      await create.locator('button:text-is("Создать")').click();
-      await page.click('.machine:has-text("Фронтенд")');
       await page.waitForSelector('.card h1:text-is("Фронтенд")');
       await page.click('button:text-is("Связать с контекстом")');
       await page.fill('[aria-label="Найти материал"]', 'Мария Орлова');
@@ -142,24 +141,15 @@ describe('интерфейс', { concurrency: 4 }, () => {
       await create.locator('[name=title]').fill('Профиль команды');
       await create.locator('button:text-is("Создать")').click();
       await back(page);
-      await page.click('.fleet-side button:has-text("Профиль команды")');
-      await page.waitForSelector('.card h1:text-is("Профиль команды")');
-      assert.doesNotMatch(await page.locator('.card').last().innerText(), /Дизайн согласован/);
-      await back(page);
-      await page.click('.job-line button:text-is("Назначить")');
-      await page.click('.sheet button:has-text("Фронтенд")');
-      await page.waitForSelector('.job-line:has-text("Фронтенд")');
-      await page.reload();
-      await page.waitForSelector('.job-line:has-text("Фронтенд")');
       await page.setViewportSize({ width: 360, height: 760 });
+      await page.goto(url);
+      await page.reload();
+      await page.waitForSelector('.card h1:text-is("Фронтенд")');
       await sound(page, 'ноды');
-      await page.click('.machine:has-text("Фронтенд")');
       await page.waitForSelector('.card h1:text-is("Фронтенд")');
       await page.click('.card button:text-is("На паузу")');
       await page.waitForSelector('.card button:text-is("Возобновить")');
       await back(page);
-      await page.selectOption('[aria-label="Статус ноды"]','paused');
-      assert.equal(await page.locator('.machine').count(),2);
       assert.deepEqual(errors, []);
     } finally { await w.stop(); }
   });

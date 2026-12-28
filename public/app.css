@@ -94,7 +94,6 @@ input::-webkit-search-cancel-button { display: none; }
 .row > .icon { margin-top: -1px; }
 .row:not(:has(p, .meta)) { align-items: center; }
 .row > .avatar { align-self: center; }
-.board .row > .icon { display: none; } /* статус уже назван в заголовке колонки */
 .row > div { flex: 1; min-width: 0; }
 .row strong { display: block; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .row p, .meta { color: var(--muted); font-size: var(--t-label); line-height: 1.4; overflow-wrap: anywhere; }
@@ -102,13 +101,6 @@ input::-webkit-search-cancel-button { display: none; }
 .row .meta { font-size: var(--t-small); margin-top: 2px; display: block; -webkit-line-clamp: none; }
 .row.is-done strong { color: var(--muted); font-weight: 500; }
 .more { display: flex; justify-content: center; padding-top: var(--s4); }
-.board { display: flex; gap: var(--s3); overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--s4); padding: 0 var(--s4) var(--s5); align-items: flex-start; }
-.board section { flex: 0 0 min(82%, 20rem); scroll-snap-align: start; }
-.column:has(+ .board) { padding-bottom: 0; }
-.board h2 { display: flex; align-items: center; gap: var(--s2); font-size: var(--t-label); min-height: var(--tap); }
-.board h2 span { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
-.board .empty { color: var(--muted); font-size: var(--t-label); padding: var(--s3) var(--s4); border-radius: var(--r-m); box-shadow: inset 0 0 0 1px var(--line); }
-@media (min-width: 64rem) { .board { width: max-content; max-width: 100%; margin-inline: auto; } .board section { flex-basis: 17rem; } }
 
 /* ---------- Карточка ---------- */
 .card h1 { font-size: var(--t-head); margin-block: var(--s2) var(--s3); letter-spacing: -.01em; }

@@ -9,7 +9,7 @@ import { chat } from '../src/infobot.ts';
 import { heartbeat } from '../src/nodes.ts';
 import { setup } from './helpers.ts';
 
-test('Инфобот, темы, цитаты, уточнение, общий контекст и канбан', async t => {
+test('Инфобот, темы, цитаты, уточнение, общий контекст и список задач', async t => {
   const h = await setup();
   t.after(h.close);
   const guest = randomUUID();
@@ -89,34 +89,31 @@ test('Инфобот, темы, цитаты, уточнение, общий к�
     await page.context().addCookies([{url:origin,name:'zamysel_session',value:await app.access.openSession(h.anna.userId)}]);
     await page.setViewportSize({width:1280,height:840});
     await page.goto(origin+'/#/p/'+h.projectId);
-    const shortcuts = page.locator('.project-shortcuts');
-    await shortcuts.getByText('Канбан').press('Enter');
-    await page.getByLabel('Статус · А когда?').selectOption('blocked');
-    await page.locator('.board section[aria-label="Есть препятствие"] a').waitFor();
-    assert.equal((await h.graph.get(h.anna,h.projectId,followup.id)).fields.status,'blocked');
+    const tasks = page.locator('.segments [aria-label="Задачи"]');
+    await tasks.click();
+    const entry = page.locator('.records a').filter({hasText:'А когда?'});
+    await entry.first().waitFor();
+    assert.equal(await page.locator('.project-shortcuts,.board,.board-toggle').count(),0);
+    assert.equal(await page.locator('.segments button').count(),3);
     await page.setViewportSize({width:360,height:740});
     await page.waitForFunction(()=>innerWidth===360 && !matchMedia('(min-width: 960px)').matches);
-    await page.locator('.board section[aria-label="Есть препятствие"] a').press('Enter');
+    await entry.first().press('Enter');
     await page.locator('.card h1').waitFor();
     assert.doesNotMatch(await page.locator('.card').innerText(),/\b(false|undefined|null)\b/);
     await page.goBack();
     await page.locator('.card').waitFor({state:'detached'});
-    await page.locator('.board').waitFor();
+    await entry.first().waitFor();
+    assert.equal(await page.locator('.board,.board-toggle').count(),0);
     assert.ok(await page.locator('.room > .middle').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     await page.setViewportSize({width:1280,height:840});
-    // WebKit can deliver the media-query change after the viewport resize.
-    // Wait for desktop navigation before testing the desktop creation sheet.
-    await shortcuts.getByText('Канбан').waitFor();
     await page.waitForFunction(()=>innerWidth===1280 && matchMedia('(min-width: 960px)').matches);
-    await page.locator('.board a').filter({hasText:'Кто проверяет?'}).press('Enter');
+    await page.locator('.records a').filter({hasText:'Кто проверяет?'}).first().press('Enter');
     await page.getByText('В память проекта',{exact:true}).press('Enter');
     const form = page.locator('.sheet form');
     assert.match(await form.locator('[name=body]').inputValue(),/Регламент · v1/);
     await form.getByText('Создать',{exact:true}).press('Enter');
     await form.waitFor({state:'detached'});
     await page.goBack();
-    await shortcuts.getByText('Память').press('Enter');
-    await page.locator('.memory-block a').filter({hasText:'Кто проверяет?'}).waitFor();
     const material = (await h.graph.list(h.anna,{mode:'list',projectId:h.projectId,filters:{types:['shared_context']}})).items[0];
     assert.ok((await h.graph.get(h.anna,h.projectId,material.id)).links.some(l=>l.toId===objectId&&l.relation==='context'));
     // Rejected submissions are limited per IP without consuming either shared quota.

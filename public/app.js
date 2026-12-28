@@ -416,7 +416,6 @@ function desktopFrame(el,id) {
   const projectsList = h('nav',{class:'projectList','aria-label':'Проекты'});
   const rail = h('aside',{class:'rail'},projectsList,
     button('Новый проект','plus',e=>newProject(e.currentTarget)),
-    id && h('div',{class:'project-shortcuts'}),
     h('div',{class:'utilities'},button('Уведомления','inbox',e=>readInbox(e.currentTarget)),button('Настройки','settings',settings)));
   const find = h('button',{class:'globalFind',onclick:e=>desktopSearch(null,e.currentTarget)},art('search'),'Поиск вообще по всему',h('kbd',{},/Mac/.test(navigator.platform)?'⌘ K':'Ctrl + K'));
   el.append(rail,find);
@@ -1114,21 +1113,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
   let view,
     state = [];
   const people = { id: 'people', title: 'Люди', types: [] };
-  const memory = { id:'memory', title:'Память', types:['shared_context','node'] };
   const chat = () => location.assign('/infobot.html');
-  const selectView = key => choose(p.manifest.views.find(v=>v.id===key));
-  function shortcuts() {
-    const shortcut = (key,title,run,active) => h('button',{onclick:run,'aria-current':active && 'page'},icon(key),title);
-    el.querySelector('.project-shortcuts').replaceChildren(
-      ...[
-        p.manifest.infobotNodeId && shortcut('node','Инфобот',chat),
-        shortcut('graph','Граф знаний',()=>showGraph(p)),
-        shortcut('shared_context','Память',()=>choose(memory),view===memory),
-        shortcut('node','Ноды',()=>selectView('nodes'),view.id==='nodes'),
-        shortcut('grid','Канбан',()=>selectView('kanban'),view.id==='kanban')
-      ].filter(Boolean)
-    );
-  }
   function actions() {
     if (!view) return;
     const layer = sheet('Меню проекта', []);
@@ -1152,9 +1137,6 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     panel.replaceChildren(
       ...[
         p.manifest.infobotNodeId && option('node', 'Чат с Инфоботом', chat),
-        option('graph', 'Граф знаний', () => showGraph(p)),
-        option('shared_context', 'Память проекта', () => choose(memory)),
-        option('grid', 'Канбан', () => selectView('kanban')),
         option('history', 'История проекта', () => activity(p)),
         option('copy', 'Скопировать запрос для ассистента', async () => {
           const prompt = mostPrompt(p.id);
@@ -1172,7 +1154,6 @@ function openProject(id, depth, onboard = false, railPosition = null) {
               toast('Ссылки отозваны');
             }),
           ),
-        option('node', 'Ноды', () => choose(p.manifest.views.find((v) => v.id === 'nodes'))),
         !desktop.matches && option('settings', 'Настройки', settings),
       ].filter(Boolean),
     );
@@ -1236,7 +1217,6 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     );
     const animateTab = !switching || !!view;
     view = v;
-    shortcuts();
     localStorage.setItem('view:' + id, v.id);
     state = [];
     scroll.scrollTop = 0;
@@ -1255,13 +1235,12 @@ function openProject(id, depth, onboard = false, railPosition = null) {
       mode: 'list',
       projectId: id,
       limit,
-      ...(view.id === 'wiki' || view === memory ? { filters: { types: view.types } } : { view: view.id }),
+      ...(view.id === 'wiki' ? { filters: { types: view.types } } : { view: view.id }),
       ...(cursor ? { cursor } : {}),
     });
   async function show() {
     const asked = view;
     if (asked === people) return p.showPeople();
-    if (asked.id === 'nodes') return nodePanel(p).render(body);
     try {
       const next = await Promise.all(
         (await parts()).map(async (part, i) => ({
@@ -1311,13 +1290,10 @@ function openProject(id, depth, onboard = false, railPosition = null) {
       ),
     );
   function paint() {
-    const focused = document.activeElement?.getAttribute?.('href'),
-      previousBoard = body.querySelector('.board'),
-      offsets = previousBoard && Array.from(previousBoard.children, lane => lane.scrollTop),
-      shelf = previousBoard?.scrollLeft;
+    const focused = document.activeElement?.getAttribute?.('href');
     const total = state.reduce((n, s) => n + s.items.length, 0),
       partial = state.some((s) => s.nextCursor),
-      create = view === memory ? ['shared_context'] : view.types.filter((t) => t !== 'skill');
+      create = view.types.filter((t) => t !== 'skill');
     const bar = h(
       'div',
       { class: 'toolbar' },
@@ -1329,7 +1305,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
           class: 'btn quiet',
           onclick: () => (create.length > 1 ? chooseType(p, create) : create[0] === 'file' ? upload(p) : edit(p, create[0])),
         },
-        view === memory ? [icon('plus'),'Запись'] : 'Добавить',
+        'Добавить',
       ),
     );
     const rows = state[0].items;
@@ -1339,24 +1315,8 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         { class: 'list' },
         items.map((o) => row(p, o)),
       );
-    if (view === memory) {
-      const blocks = [
-        ['shared_context','Общий контекст','Правила и решения, доступные всем нодам проекта.'],
-        ['node','Память нод','Заметки отдельных исполнителей. Откройте профиль, чтобы проверить память и материалы.']
-      ].map(([type,title,hint])=>{
-        const entries=rows.filter(o=>o.type===type);
-        return h('section',{class:'memory-block'},h('h2',{},icon(type),title),h('p',{class:'hint'},hint),
-          entries.length?list(entries):h('p',{class:'meta'},partial?'На этой странице записей нет':'Пока пусто'));
-      });
-      body.replaceChildren(h('div',{class:'column records'},bar,blocks,more(state[0])));
-      return;
-    }
-    const kanban = view.id === 'kanban';
-    if (kanban || view.id === 'tasks') bar.append(
-      h('button',{class:'btn quiet board-toggle',onclick:()=>selectView(kanban?'tasks':'kanban')},
-        icon(kanban?'task':'grid'),kanban?'Список':'Канбан'));
     const groups =
-      kanban ? taskBoard(p,rows) : view.id === 'tasks'
+      view.id === 'tasks'
         ? Object.entries(STATUS).map(([key, label]) => {
             const items = rows.filter((o) => (o.fields.status || 'todo') === key);
             return items.length ? h('section', { 'aria-label': label }, h('h2', {}, label), list(items)) : null;
@@ -1371,10 +1331,6 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         more(state[0]),
       ),
     );
-    if (kanban && previousBoard && total) {
-      groups.scrollLeft = shelf;
-      offsets.forEach((y, i) => { if (groups.children[i]) groups.children[i].scrollTop = y; });
-    }
     if (focused) body.querySelector(`[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
   async function start() {
@@ -1388,7 +1344,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         wiki = views.find((v) => v.id === 'wiki');
       wiki.types = [...new Set(views.filter((v) => ['wiki', 'startups', 'experts'].includes(v.id)).flatMap((v) => v.types))];
       const saved = localStorage.getItem('view:' + id);
-      choose(saved === 'memory' ? memory : ['wiki', 'tasks', 'nodes','kanban'].includes(saved) ? views.find((v) => v.id === saved) : people);
+      choose(['wiki', 'tasks'].includes(saved) ? views.find((v) => v.id === saved) : people);
     } catch (e) {
       if (e.code !== 'GONE') body.replaceChildren(h('div', { class: 'column' }, failure(e, start)));
     }
@@ -1397,7 +1353,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     el,
     project: p,
     onChanges: (changed) => {
-      if (view && (view.id === 'nodes' || !changed || [...changed.values()].some((c) => view.types.includes(c.type)))) return show();
+      if (view && (!changed || [...changed.values()].some((c) => view.types.includes(c.type)))) return show();
     },
     onClose: () => {
       p.fleet?.cancel();
@@ -1423,45 +1379,6 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     ]);
   start();
   if (p.cursor) pull(p, true);
-}
-function taskBoard(p,rows) {
-  let moving;
-  const board=h('div',{class:'board', 'aria-label':'Задачи по статусам'});
-  for(const [status,label] of Object.entries(STATUS)){
-    const items=rows.filter(t=>t.fields.status===status);
-    const lane=h('section',{'aria-label':label},h('h2',{},icon(status),label,h('span',{},String(items.length))));
-    const shift = (task,target) => {
-      if(!task || task.fields.status===target || task.busy)return;
-      task.busy=true;
-      const select=task.select;
-      select.disabled=true;
-      busy(select,async()=>{
-        await mutate(p,{op:'patch',objectId:task.id,baseVersion:task.version,patch:{fields:{status:target}}});
-        await pull(p);
-        toast('Статус изменён · '+STATUS[target]);
-      },async error=>{toast(error.message);await pull(p)}).finally(()=>{
-        task.busy=false; select.disabled=false; select.value=task.fields.status;
-      });
-    };
-    lane.ondragover=e=>{if(moving){e.preventDefault();lane.classList.add('receiving')}};
-    lane.ondragleave=e=>{if(!lane.contains(e.relatedTarget))lane.classList.remove('receiving')};
-    lane.ondrop=e=>{if(moving){e.preventDefault();shift(moving,status);moving=null;lane.classList.remove('receiving')}};
-    for(const task of items){
-      const card=row(p,task);
-      card.draggable=true;
-      card.querySelector('a').draggable=false;
-      card.ondragstart=e=>{moving=task;e.dataTransfer.setData('text/plain',task.title);e.dataTransfer.effectAllowed='move'};
-      card.ondragend=()=>{moving=null;board.querySelectorAll('.receiving').forEach(l=>l.classList.remove('receiving'))};
-      const select=h('select',{class:'input','aria-label':'Статус · '+task.title,onchange:e=>shift(task,e.target.value)},
-        Object.entries(STATUS).map(([id,text])=>new Option(text,id,false,id===status)));
-      task.select=select;
-      card.append(select);
-      lane.append(h('ul',{class:'list'},card));
-    }
-    if(!items.length)lane.append(h('div',{class:'empty'},'Задач нет'));
-    board.append(lane);
-  }
-  return board;
 }
 function about(p, o) {
   const f = o.fields;
