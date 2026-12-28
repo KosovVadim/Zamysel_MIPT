@@ -279,23 +279,36 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         return page('<h1>Ожидание подтверждения или доступ истёк</h1><p>Повторно откройте этот адрес после подтверждения кода.</p>',401);
       }
       rate('user:' + user.userId,600,60);
-      const action = url.searchParams.get('action') || 'mine';
-      if (!['mine','tasks','notes','context','search','get','history'].includes(action)) return page('Действие недоступно.',403);
+      const action = url.searchParams.get('action') || 'overview';
+      if (!['overview','mine','tasks','notes','context','search','get','history'].includes(action)) return page('Действие недоступно.',403);
       const raw: Record<string,string> = {action};
       for (const field of ['id','text','page']) {
         const value = url.searchParams.get(field);
         if (value !== null) raw[field]=value;
       }
-      const result = await most(app,{userId:user.userId,channel:'web'},id,raw,'',meta.traceId,
-        new Request(origin+path),new Headers(),false,false,async()=>{throw notFound();});
-      const data = await result.json() as {result:unknown};
+      const ctx = {userId:user.userId,channel:'web' as const};
+      const link = (action: string, extra = '') => escape(path+'?html=read&grant='+encodeURIComponent(grant)+'&action='+action+extra);
+      let data: {result:unknown};
+      try {
+        if (action === 'overview' || (action === 'search' && !raw.text?.trim())) {
+          const manifest = await app.graph.manifest(ctx,id);
+          const listed = await app.graph.list(ctx,{projectId:id,mode:'list',filters:{types:['task','note']},sort:'updated',limit:15,cursor:raw.page});
+          data = {result:{project:{id,name:manifest.name,description:manifest.description},...listed}};
+        } else {
+          const result = await most(app,ctx,id,raw,'',meta.traceId,
+            new Request(origin+path),new Headers(),false,false,async()=>{throw notFound();});
+          data = await result.json() as {result:unknown};
+        }
+      } catch (e) {
+        if (!(e instanceof Fault)) throw e;
+        return page('<h1>Ошибка запроса</h1><p>'+escape(e.message)+'</p><a href="'+link('overview')+'">Вернуться к обзору проекта</a>',e.status);
+      }
       if (action !== 'context' && !user.active) {
         const ttvMs = await activate(app,grant,id);
         if (ttvMs !== undefined) log({op:'most.activated',ttvMs});
       }
-      const link = (action: string, extra = '') => escape(path+'?html=read&grant='+encodeURIComponent(grant)+'&action='+action+extra);
       const next = (data.result as {nextCursor?:string}|null)?.nextCursor;
-      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['mine','tasks','notes','context','history'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav><p>Для поиска добавьте action=search и text; для объекта action=get и id.</p><pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next))+'">Следующая страница</a>':''));
+      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav><p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p><pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
     }
     if (path.endsWith('/device')) {
       sameOrigin(request);
