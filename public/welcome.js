@@ -1,4 +1,4 @@
-import { waitForAssistant, codeRow, mostDevice, mostPrompt, api, h, icon, copy, busy } from '/ui.js';
+import { mostPermissions, waitForAssistant, codeRow, mostDevice, mostPrompt, api, h, icon, copy, busy } from '/ui.js';
 import { animateScene } from '/invite-motion.js';
 
 const clients = [
@@ -149,6 +149,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
     }
   }
   function enterCode() {
+    const rights = mostPermissions();
     const field = h('input', { class: 'mostCode', inputmode: 'numeric', maxlength: 8,
       autocomplete: 'one-time-code', placeholder: '8 цифр', 'aria-label': 'Код ассистента' });
     const status = h('small', { role: 'status' });
@@ -160,7 +161,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
       approve.disabled = field.readOnly = true;
       field.blur();
       try {
-        const {pairingId} = await mostDevice(projectId, 'approve', field.value);
+        const {pairingId} = await mostDevice(projectId, 'approve', field.value, rights.select.value === 'expanded');
         if (approve.isConnected) waitForRead(pairingId);
       } catch (e) {
         status.textContent = e.message;
@@ -178,7 +179,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
     const assistant = client.name === 'Другое' ? 'ассистентом' : client.name;
     show(2, 'Введи код из чата',
       'Вставь 8 цифр, которые пришли в твоём чате с ' + assistant + '.',
-      [row, status], [h('small', {class:'codeTerms'}, 'Ассистент сможет читать проект, создавать и менять задачи и решения до 7 дней или до выхода из аккаунта.'),approve, skip()], viaLink);
+      [row, status], [rights.view,approve, skip()], viaLink);
   }
   async function load() {
     const id = revision;

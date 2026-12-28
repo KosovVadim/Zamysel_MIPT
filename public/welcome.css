@@ -281,3 +281,6 @@
 @media(max-height:510px){
   .welcome:has(.codeRow) .welcomeArt{height:0}
 }
+.mostPermissions {display:grid;gap:8px;width:100%;text-align:center}
+.mostPermissions select {width:100%;min-height:46px;border:0;border-radius:24px;padding:0 16px;background:var(--surface,#f3f3f3);color:inherit;font:inherit;font-weight:650}
+.mostPermissions .codeTerms {display:block;font-size:13px;line-height:1.4;margin:0 auto 6px;max-width:340px}

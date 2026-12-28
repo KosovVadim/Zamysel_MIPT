@@ -177,3 +177,4 @@ article details + button {
 #new button {
   flex: 1 0 105px;
 }
+details pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto} details textarea {width:100%}

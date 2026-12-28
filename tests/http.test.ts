@@ -516,6 +516,12 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
   assert.equal(initial.protocol, 'MOST/1');
   const headers = { ...JSONH, 'Most-Cursor': initial.cursor, 'If-None-Match': first.headers.get('etag')! };
   assert.equal((await owner.raw('GET', path, undefined, headers)).status, 304);
+  const wait = initial.actions.wait_for_team_event;
+  const poll = (cursor:string, cookie=owner.cookie) => anon.raw('GET',wait.href+'&timeout=1',undefined,
+    {cookie,...JSONH,'Most-Cursor':cursor});
+  const idle = await (await poll(initial.cursor)).json();
+  assert.equal(idle.idle,true);
+  assert.equal(idle.cursor,initial.cursor);
   const link = initial.actions.write.href;
   const make = (requestId: string, title: string) => ({
     action: 'write',
@@ -531,6 +537,8 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
   assert.equal((await owner.raw('POST', link, item, { Origin: 'https://invalid.example' })).status, 403);
   const change = await (await peer.raw('POST', link, item)).json();
   const write = make('b', 'Слайды');
+  const replay = await (await poll(idle.cursor)).json();
+  assert.equal(replay.events[0].objectId, change.result.results[0].objectId);
   const result = await (await owner.raw('POST', link, write, headers)).json();
   assert.equal(result.events[0].objectId, change.result.results[0].objectId);
   const retry = await (await owner.raw('POST', link, write, headers)).json();
@@ -592,7 +600,11 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
   assert.match(await read(), /event: changes/);
   await peer.raw('POST', link, make('followup', 'Новая задача'));
   assert.match(await read(), /Новая задача/);
+  const last = await (await anon.raw('GET',path,undefined,{cookie,...JSONH})).json();
+  const waiting = poll(last.cursor,cookie);
+  await new Promise(resolve=>setTimeout(resolve,100));
   await owner.raw('POST', device, { action: 'revoke' });
+  assert.equal((await waiting).status,401);
   assert.match(await read(), /unavailable/);
   assert.equal(await status(), 'expired');
   await reader.cancel();
@@ -607,6 +619,8 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
   assert.ok((await client.listTools()).tools.some((t) => t.name === 'query'));
   const rpc = await client.callTool({ name: 'query', arguments: { projectId: id, mode: 'list' } });
   assert.ok((rpc.structuredContent as any).most.events.length >= 2);
+  const map = await client.callTool({name:'query',arguments:{projectId:id,mode:'graph'}});
+  assert.ok((map.structuredContent as any).items.some((x:any)=>x.id===task.id));
   const outside = await client.callTool({ name:'projects', arguments:{projectId:id,op:'list'} });
   assert.equal(outside.isError,true);
   const other = await owner.call('POST','/projects',{name:'Второй проект',requestId:'second'});

@@ -1,5 +1,5 @@
 import {activate,device,pairedUser} from './most-device.ts';
-import {delta,most,mostLink,negotiate,stream} from './most.ts';
+import {delta,most,mostLink,negotiate,stream,waitForEvent} from './most.ts';
 import { deadlineEvents } from './deadline-events.ts';
 import { inviteImage, inviteMeta } from './invite-card.ts';
 // Сборка приложения и HTTP-адаптер. Маршруты и проверка входа берутся из contract.ts.
@@ -7,7 +7,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { Access, type Ctx } from './access.ts';
+import { Access, sha, type Ctx } from './access.ts';
 import { endpoints, Fault, LIMITS, notFound, type Endpoint, type EndpointKey } from './contract.ts';
 import type { Database } from './db.ts';
 import type { Embedder } from './embeddings.ts';
@@ -44,6 +44,10 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     return p;
   };
 
+  function reportNode(ctx:Ctx, projectId:string, nodeId:string, signal:Parameters<typeof heartbeat>[4]) {
+    rate('heartbeat:' + ctx.userId, 120, 60);
+    return heartbeat(o.db,ctx,projectId,nodeId,signal);
+  }
   const bot = infobotConfig();
   const handlers: Record<EndpointKey, (c: Call) => Promise<unknown>> = {
     'GET /auth/providers': async () => ({ providers: social.enabled() }),
@@ -80,10 +84,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /query': c => c.b.mode === 'search' ? search.search(c.ctx, c.b) : graph.list(c.ctx, c.b),
     'GET /projects/{projectId}/nodes': c => nodeList(o.db, c.ctx, c.p.projectId, c.q),
     'GET /projects/{projectId}/nodes/{id}/status': c => nodeStatus(o.db, c.ctx, c.p.projectId, c.p.id),
-    'POST /projects/{projectId}/nodes/{id}/heartbeat': c => {
-      rate('heartbeat:' + c.ctx.userId, 120, 60);
-      return heartbeat(o.db, c.ctx, c.p.projectId, c.p.id, c.b);
-    },
+    'POST /projects/{projectId}/nodes/{id}/heartbeat': c => reportNode(c.ctx,c.p.projectId,c.p.id,c.b),
     'GET /projects/{projectId}/queue': c => queue(o.db, c.ctx, c.p.projectId, c.q),
     'GET /projects/{projectId}/nodes/{id}/context': c => nodeContext(o.db, c.ctx, c.p.projectId, c.p.id, c.q),
     'GET /projects/{projectId}/objects/{id}': async c => {
@@ -275,19 +276,24 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (post && (request.headers.has('origin') || (!token && (cookie(request) || cookie(request, deviceName)))))
       sameOrigin(request);
     const delegated = !token && !cookie(request) && cookie(request, deviceName);
-    let activated = false;
+    let activated = false, expanded = !delegated;
     const identity = async (): Promise<Ctx> =>
       token
         ? { userId: (await oauth.authenticate(token)).userId, channel: 'mcp' }
         : cookie(request)
           ? { userId: await access.sessionUser(cookie(request)), channel: 'web' }
           : await pairedUser(app, id, cookie(request, deviceName)).then(user => {
+              expanded = user.expanded;
               activated = user.active;
               return { userId: user.userId, channel: 'web' as const };
             });
     const ctx = await identity();
     rate('user:' + ctx.userId, 600, 60);
     const since = request.headers.get('most-cursor') ?? '';
+    if (request.method === 'GET' && url.searchParams.get('action') === 'wait_for_team_event') {
+      meta.op = 'most.wait';
+      return waitForEvent(app, identity, ctx, id, since, request, headers, Number(url.searchParams.get('timeout') ?? 30));
+    }
     if (mime === 'text/event-stream') {
       // The standalone MOST feed isn't an MCP JSON-RPC notification stream.
       if (request.headers.has('mcp-protocol-version')) return new Response(null, { status: 405, headers });
@@ -317,13 +323,48 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       await graph.manifest(ctx, id);
       return mcp(request, meta, id);
     }
-    const result = await most(app, ctx, id, raw, since, meta.traceId, request, headers, !token && !!cookie(request));
-    const read = request.method === 'GET' && result.status === 200 && !['context','changes'].includes(raw.action);
+    const result = await most(app, ctx, id, raw, since, meta.traceId, request, headers, !token && !!cookie(request), expanded,
+      async (route, args) => {
+        const {id:objectId,type,params={}}=args;
+        if (route === 'POST /query') params.projectId=id;
+        if (route === 'POST /projects' && delegated) {
+          rate('most-create:'+ctx.userId,10,300);
+          // Namespace retries to this grant. Never attach an existing account project.
+          params.requestId = sha(JSON.stringify(['most', delegated, params.requestId]));
+        }
+        const data = await handlers[route]({ctx,ip:meta.ip,traceId:meta.traceId,
+          p:{projectId:id,id:objectId,type},q:params,b:params,setCookie:()=>{throw notFound();}});
+        if (route !== 'POST /projects') return data;
+        const project = data as {id:string};
+        if (delegated) {
+          const child = sha(JSON.stringify(['child',delegated,project.id]));
+          await o.db.transaction(async tx => {
+            const [parent] = await tx.query(
+              `select device_hash from most_devices where device_hash=$1 and expanded and expires_at>now() for update`,
+              [sha(delegated)]);
+            if (!parent) throw new Fault(401,'UNAUTHORIZED','Срок доступа истёк.');
+            const [first] = await tx.query(
+              'insert into most_issued(parent_hash,project_id) values ($1,$2) on conflict do nothing returning project_id',
+              [sha(delegated),project.id]);
+            if (first) await tx.query(
+              `insert into most_devices(device_hash,project_id,member_id,session_hash,expires_at,expanded,parent_hash,activated_at)
+               select $1,$2,m.id,d.session_hash,d.expires_at,true,d.device_hash,now()
+               from most_devices d join memberships m on m.project_id=$2 and m.user_id=$3 and m.removed_at is null
+               where d.device_hash=$4`,
+              [sha(child),project.id,ctx.userId,sha(delegated)]);
+            const [grant] = await tx.query('select 1 from most_devices where device_hash=$1',[sha(child)]);
+            if (!grant) throw new Fault(403,'PROJECT_SCOPE','Доступ к созданному проекту отозван.');
+          });
+          headers.append('Set-Cookie',cookieValue((secure?'__Host-':'')+'most_'+project.id,child,604800,'Strict'));
+        }
+        return {...project,href:origin+'/most/'+project.id};
+      });
+    const read = request.method === 'GET' && result.status === 200 && !['context','changes','describe'].includes(raw.action);
     if (delegated && read && !activated) {
       const ttvMs = await activate(app, delegated, id);
       if (ttvMs !== undefined) log({ op: 'most.activated', ttvMs });
     }
-    if (read || raw.action === 'write') meta.op = delegated || token ? 'most.agent' : 'most.web';
+    if (read || raw.action === 'write' || raw.action === 'call') meta.op = delegated || token ? 'most.agent' : 'most.web';
     return result;
   }
 
@@ -389,7 +430,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (meta.op !== 'static') log({ op: meta.op, status: response.status, code: meta.code, ms: Math.round(performance.now() - started), bytes: meta.bytes, traceId: meta.traceId });
     return response;
   }
-  const app = { db: o.db, origin, access, graph, search, files, oauth, events, fetch, createProject };
+  const app = { db: o.db, origin, access, graph, search, files, oauth, events, fetch, createProject, reportNode };
   return app;
 }
 type Meta = { traceId: string; op: string; code: string; ip: string; bytes?: number };

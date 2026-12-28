@@ -146,10 +146,10 @@ export function mostPrompt(projectId) {
   return 'Открой в браузере ' + location.origin + '/most/' + projectId +
     ' и покажи мои задачи и изменения с прошлого визита. Если нужен доступ, нажми «Получить код», сообщи его мне и после подтверждения нажми «Обновить». Меняй данные только по моей просьбе.';
 }
-export async function mostDevice(projectId, action, code) {
+export async function mostDevice(projectId, action, code, expanded = false) {
   const res = await fetch('/most/' + projectId + '/device', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, code }), signal: AbortSignal.timeout(15000)
+    body: JSON.stringify({ action, code, expanded }), signal: AbortSignal.timeout(15000)
   });
   const data = await res.json();
   if (!res.ok) throw Error(data.error.message);
@@ -215,4 +215,17 @@ export async function waitForAssistant(projectId, pairingId, live) {
     if (state !== 'waiting') return state;
   }
   return 'timeout';
+}
+
+export function mostPermissions() {
+  const select = h('select', {'aria-label':'Права ассистента'},
+    new Option('Задачи и решения', 'basic'), new Option('Расширенный доступ', 'expanded'));
+  const hint = h('small', {class:'codeTerms'});
+  select.onchange = () => {
+    hint.textContent = (select.value === 'expanded'
+      ? 'Все твои права в проекте, включая файлы, удаление данных и управление командой, если ты владелец. Можно создавать проекты и работать в них.'
+      : 'Чтение проекта, создание и изменение задач и решений.') + ' До 7 дней или до выхода из аккаунта.';
+  };
+  select.onchange();
+  return {select, view:h('div',{class:'mostPermissions'},select,hint)};
 }

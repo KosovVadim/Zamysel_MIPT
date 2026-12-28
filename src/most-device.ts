@@ -13,7 +13,7 @@ export async function device(
 ) {
   const challenge = (code: string) => sha(id + ':' + code);
   if (!body || typeof body !== 'object') throw new Fault(422, 'VALIDATION', 'Проверьте запрос.');
-  const a = body as { action?: string; code?: string };
+  const a = body as { action?: string; code?: string; expanded?:boolean };
   if (a.action === 'pair') {
     // No project lookup or account access until the participant explicitly approves.
     await app.db.query('delete from most_devices where expires_at<=now()');
@@ -45,9 +45,9 @@ export async function device(
     await app.db.query('delete from most_devices where member_id=$1 and project_id=$2', [memberId, id]);
   } else if (a.action === 'approve' && typeof a.code === 'string' && /^[0-9]{8}$/.test(a.code)) {
     const [row] = await app.db.query(
-      `update most_devices set member_id=$1,session_hash=$2,challenge_hash=null,
+      `update most_devices set member_id=$1,session_hash=$2,challenge_hash=null,expanded=$5,
       expires_at=now()+interval '7 days' where project_id=$3 and challenge_hash=$4 and expires_at>now() returning pairing_id`,
-      [memberId, sha(session!), id, challenge(a.code)],
+      [memberId, sha(session!), id, challenge(a.code), a.expanded === true],
     );
     if (!row) throw new Fault(422, 'INVALID_CODE', 'Код не подходит или уже истёк.');
     return Response.json({ok:true, pairingId:row.pairing_id}, {headers});
@@ -58,7 +58,7 @@ export async function device(
 export async function pairedUser(app: App, id: string, token?: string) {
   const [row] = token
     ? await app.db.query(
-        `select m.user_id, d.activated_at from most_devices d
+        `select m.user_id, d.activated_at, d.expanded from most_devices d
     join memberships m on m.id=d.member_id and m.project_id=d.project_id and m.removed_at is null
     join sessions s on s.token_hash=d.session_hash and s.user_id=m.user_id and s.expires_at>now()
     where d.project_id=$1 and d.device_hash=$2 and d.expires_at>now()`,
@@ -66,7 +66,7 @@ export async function pairedUser(app: App, id: string, token?: string) {
       )
     : [];
   if (!row) throw new Fault(401, 'UNAUTHORIZED', 'Подтвердите доступ к проекту.');
-  return { userId: row.user_id as string, active: !!row.activated_at };
+  return { userId: row.user_id as string, active: !!row.activated_at, expanded: !!row.expanded };
 }
 
 // The first successful read wins, even with multiple tabs.

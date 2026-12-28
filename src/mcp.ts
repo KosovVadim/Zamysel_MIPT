@@ -3,8 +3,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Ctx } from './access.ts';
-import { appearance, Fault, filters, LIMITS, operations, queryRequest, queueParams, typeDef } from './contract.ts';
-import { nodeList, queue, nodeContext } from './nodes.ts';
+import { heartbeatInput, appearance, Fault, filters, LIMITS, operations, queryRequest, queueParams, typeDef } from './contract.ts';
+import { nodeStatus, nodeList, queue, nodeContext } from './nodes.ts';
 import type { App } from './app.ts';
 
 export const INSTRUCTIONS = `«Физтех.Замысел» — общая память проекта для людей и их личных агентов. Ты действуешь от имени своего пользователя.
@@ -46,8 +46,8 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
 
   server.registerTool('projects', {
     title: 'Проекты', annotations: edit,
-    description: 'Проекты пользователя. op=list — доступные проекты; op=manifest — краткая карта выбранного: типы, представления, навыки, твой memberId, права, курсор; op=create — новый проект (name, requestId, description, icon, preset="osp" для предметного набора ОСП); op=seen — отметить новости проекта прочитанными до seq из op=list, если об этом попросил пользователь. Только владелец и только по прямому поручению: op=update — название, описание или значок (icon: две цифры, рисунок 0–9 и цвет 0–4); op=extendSchema — новый тип или новые поля, варианты и связи существующего (type, definition целиком: возьми её из query mode=schema и дополни); op=setTrustedSources — полный список доверенных источников (sources). При ошибке NOT_FOUND повтори op=list.',
-    inputSchema: z.strictObject({ op: z.enum(['list', 'manifest', 'create', 'update', 'seen', 'extendSchema', 'setTrustedSources']), projectId: projectId.optional(), name: appearance.name.optional(),
+    description: 'Проекты пользователя. op=heartbeat — сообщить состояние своего исполнителя (projectId, nodeId, signal). op=list — доступные проекты; op=manifest — краткая карта выбранного: типы, представления, навыки, твой memberId, права, курсор; op=create — новый проект (name, requestId, description, icon, preset="osp" для предметного набора ОСП); op=seen — отметить новости проекта прочитанными до seq из op=list, если об этом попросил пользователь. Только владелец и только по прямому поручению: op=update — название, описание или значок (icon: две цифры, рисунок 0–9 и цвет 0–4); op=extendSchema — новый тип или новые поля, варианты и связи существующего (type, definition целиком: возьми её из query mode=schema и дополни); op=setTrustedSources — полный список доверенных источников (sources). При ошибке NOT_FOUND повтори op=list.',
+    inputSchema: z.strictObject({ op: z.enum(['list', 'manifest', 'create', 'update', 'seen', 'extendSchema', 'setTrustedSources', 'heartbeat']), nodeId:projectId.optional(), signal:heartbeatInput.optional(), projectId: projectId.optional(), name: appearance.name.optional(),
       description: appearance.description.optional(), icon: appearance.icon.optional(), preset: z.enum(['osp']).optional(), requestId: z.string().min(1).max(100).optional(), cursor: z.string().max(1000).optional(),
       seq: z.number().int().min(0).max(2 ** 31 - 1).optional(), type: z.string().max(60).optional(), definition: typeDef.optional(), sources: z.array(z.string().trim().min(1).max(120)).max(50).optional() }),
   }, a => run('projects', randomUUID(), async () => {
@@ -57,6 +57,7 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
     if (a.op === 'create') { const data = await app.createProject(ctx, { name: need(a.name, 'name', a.op), description: a.description, icon: a.icon, preset: a.preset, requestId: need(a.requestId, 'requestId', a.op) }); return { data, text: `Проект «${data.name}» создан.` }; }
     if (a.op !== 'list') {
       const id = need(a.projectId, 'projectId', a.op);
+      if (a.op === 'heartbeat') return {data:await app.reportNode(ctx,id,need(a.nodeId,'nodeId',a.op),need(a.signal,'signal',a.op)),text:'Сигнал исполнителя записан.'};
       if (a.op === 'seen') return { data: await access.seen(ctx, id, need(a.seq, 'seq', a.op)), text: 'Новости отмечены прочитанными.' };
       if (a.op === 'setTrustedSources') return { data: await access.setTrustedSources(ctx, id, need(a.sources, 'sources', a.op)), text: 'Список доверенных источников сохранён.' };
       if (a.op === 'extendSchema') { const data = await graph.extendSchema(ctx, id, need(a.type, 'type', a.op), need(a.definition, 'definition', a.op)); return { data, text: `Тип «${data.label}», версия ${data.version}.` }; }
@@ -68,10 +69,12 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
   }));
   server.registerTool('query', {
     title: 'Найти и прочитать', annotations: read,
-    description: `Чтение. mode=search — поиск по смыслу (text; без projectId ищет во всех проектах пользователя), по умолчанию ${LIMITS.search} результатов. mode=list — структурный список (projectId, view или filters, sort). mode=get — карточка целиком со связями и источниками (projectId, id). mode=nodes — ноды и нагрузка. mode=queue — очередь ноды: nodeId (none — без ноды), status; задачи человека бери через mode=list, у него есть syncCursor. mode=context — профиль и материалы (id ноды, при необходимости taskId), поля материалов сокращены до 240 символов. mode=history — кто, когда, через какой канал и что поменял, от новых к старым (projectId, при необходимости id объекта). mode=schema — поля и связи типа (projectId, type). degraded=true — поиск по смыслу недоступен, найдены только совпадения по словам. weak=true — близкого ответа, скорее всего, нет. checkedAt у источника — дата последней УСПЕШНОЙ проверки; status=unverified значит, что более поздняя проверка не удалась и показана та последняя версия.`,
-    inputSchema: z.strictObject({ ...queryRequest.shape, nodeId: queueParams.shape.nodeId, status: queueParams.shape.status, taskId: projectId.optional(), mode: z.enum(['search', 'list', 'get', 'schema', 'nodes', 'queue', 'context', 'history']), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
+    description: `Чтение. mode=search — поиск по смыслу (text; без projectId ищет во всех проектах пользователя), по умолчанию ${LIMITS.search} результатов. mode=list — структурный список (projectId, view или filters, sort). mode=get — карточка целиком со связями и источниками (projectId, id). mode=graph — граф проекта. mode=nodeStatus — состояние ноды по id. mode=nodes — ноды и нагрузка. mode=queue — очередь ноды: nodeId (none — без ноды), status; задачи человека бери через mode=list, у него есть syncCursor. mode=context — профиль и материалы (id ноды, при необходимости taskId), поля материалов сокращены до 240 символов. mode=history — кто, когда, через какой канал и что поменял, от новых к старым (projectId, при необходимости id объекта). mode=schema — поля и связи типа (projectId, type). degraded=true — поиск по смыслу недоступен, найдены только совпадения по словам. weak=true — близкого ответа, скорее всего, нет. checkedAt у источника — дата последней УСПЕШНОЙ проверки; status=unverified значит, что более поздняя проверка не удалась и показана та последняя версия.`,
+    inputSchema: z.strictObject({ ...queryRequest.shape, nodeId: queueParams.shape.nodeId, status: queueParams.shape.status, taskId: projectId.optional(), mode: z.enum(['search', 'list', 'get', 'schema', 'graph', 'nodeStatus', 'nodes', 'queue', 'context', 'history']), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
   }, a => run('query', randomUUID(), async () => {
     const { id, type, mode, ...q } = a;
+    if (mode === 'graph') return {data:await graph.map(ctx,need(a.projectId,'projectId',mode)),text:'Граф проекта.'};
+    if (mode === 'nodeStatus') return {data:await nodeStatus(graph.db,ctx,need(a.projectId,'projectId',mode),need(id,'id',mode)),text:'Состояние ноды.'};
     if (mode === 'nodes' || mode === 'queue' || mode === 'context') {
       const projectId = need(a.projectId, 'projectId', mode);
       const data = mode === 'nodes' ? await nodeList(graph.db, ctx, projectId, q)

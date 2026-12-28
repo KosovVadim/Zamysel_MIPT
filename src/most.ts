@@ -1,3 +1,5 @@
+import {available,definition,describe} from './most-tools.ts';
+import type {EndpointKey} from './contract.ts';
 // MOST/1. Keep the delivery cursor independent of HTTP validators and list pagination.
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -8,12 +10,14 @@ import type { Ctx } from './access.ts';
 const page = queryRequest.shape.cursor;
 const input = z.strictObject({
   action: z
-    .enum(['mine', 'context', 'tasks', 'notes', 'search', 'get', 'history', 'write', 'changes'])
+    .enum(['mine', 'context', 'tasks', 'notes', 'search', 'get', 'history', 'write', 'changes', 'describe', 'call'])
     .default('mine'),
   id: z.uuid().optional(),
   text: queryRequest.shape.text,
   page,
   operations: operations.optional(),
+  tool:z.string().max(50).optional(),
+  args:z.record(z.string(),z.unknown()).optional(),
 });
 export const mostLink = (path: string) =>
   `<${path}?action=context>; rel="service-desc"; type="application/json", <${path}>; rel="alternate"; type="text/event-stream", </mcp>; rel="service"; type="application/json"`;
@@ -69,6 +73,8 @@ export async function most(
   request: Request,
   headers: Headers,
   canPair: boolean,
+  expanded: boolean,
+  invoke:(route:EndpointKey,args:Record<string,any>)=>Promise<unknown>,
 ) {
   const parsed = input.safeParse(raw);
   if (!parsed.success) throw new Fault(422, 'VALIDATION', parsed.error.issues[0].message);
@@ -100,6 +106,15 @@ export async function most(
   const actions: Record<string, unknown> = Object.fromEntries(
     ['mine', 'tasks', 'notes', 'context', 'changes', 'history'].map((k) => [k, read(k)]),
   );
+  actions.wait_for_team_event = {
+    ...read('wait_for_team_event'), headers: { 'Most-Cursor': delivery.cursor, Accept: 'application/json' },
+    timeoutSeconds: 30, instructions: 'Use the latest cursor after draining hasMore. On timeout retry with the same cursor. On reset reload project data.',
+  };
+  const owner = manifest.role==='owner';
+  if (expanded) {
+    actions.describe = {...read('describe'),params:['tool']};
+    actions.call = {method:'POST',href:path,tools:available(owner),body:{action:'call',tool:'<name>',args:{}}};
+  }
   actions.search = { ...read('search'), params: ['text'] };
   actions.get = { ...read('get'), params: ['id'] };
   if (permissions.includes('write')) {
@@ -124,12 +139,25 @@ export async function most(
   let result: unknown;
   const q = { projectId: id, cursor: a.page, limit: 30 };
   switch (a.action) {
+    case 'describe':
+    case 'call': {
+      if (!expanded) throw new Fault(403,'PROJECT_SCOPE','Нужен расширенный доступ.');
+      if (!a.tool) throw new Fault(422,'VALIDATION','Укажите tool.');
+      if (a.action==='describe') {result=describe(a.tool,owner); break;}
+      if (request.method!=='POST') throw new Fault(405,'VALIDATION','Используйте POST.');
+      const tool=definition(a.tool,owner);
+      const args=tool.schema.safeParse(a.args ?? {});
+      if (!args.success) throw new Fault(422,'VALIDATION',args.error.issues[0].message);
+      result=tool.route===null ? await app.files.upload(ctx,id,args.data as Parameters<App['files']['upload']>[2])
+        : await invoke(tool.route,args.data);
+      break;
+    }
     case 'context': {
       const { cursor: _, ...info } = manifest;
       result = {
         ...info,
-        operations: ['create', 'patch'],
-        permissions: ['read', 'write_tasks_and_notes'],
+        operations: expanded ? available(owner) : ['create', 'patch'],
+        permissions: expanded ? permissions : ['read', 'write_tasks_and_notes'],
         members: (await app.access.members(ctx, id)).items,
       };
       break;
@@ -203,7 +231,7 @@ export async function most(
     const tag =
       'W/"' +
       createHash('sha256')
-        .update(JSON.stringify({ ...body, cursor: delivery.cursor.split('.')[0] }))
+        .update(JSON.stringify({ ...body, actions: {...actions, wait_for_team_event: undefined}, cursor: delivery.cursor.split('.')[0] }))
         .digest('base64url') +
       '"';
     headers.set('ETag', tag);
@@ -222,6 +250,51 @@ export async function most(
 }
 
 const active = new Map<string, number>();
+function reserve(key: string) {
+  if ((active.get(key) ?? 0) >= 6) throw new Fault(429, 'RATE_LIMITED', 'Слишком много открытых потоков.', {retryAfter: 5});
+  active.set(key, (active.get(key) ?? 0) + 1);
+  return () => {
+    const remaining = (active.get(key) ?? 1) - 1;
+    if (remaining) active.set(key, remaining);
+    else active.delete(key);
+  };
+}
+
+export async function waitForEvent(app: App, identity: () => Promise<Ctx>, ctx: Ctx, id: string,
+  since: string, request: Request, headers: Headers, seconds: number) {
+  if (!since || !Number.isInteger(seconds) || seconds < 1 || seconds > 30)
+    throw new Fault(422, 'VALIDATION', 'Передайте Most-Cursor и время ожидания от 1 до 30 секунд.');
+  const release = reserve(ctx.userId);
+  const signal = request.signal;
+  const wake = Promise.withResolvers<void>();
+  const abort = () => wake.resolve();
+  let unsubscribe: (() => void) | undefined;
+  const timer = setTimeout(abort, seconds * 1000);
+  signal.addEventListener('abort', abort, {once:true});
+  try {
+    // Subscribe before reading. A commit during the initial read immediately resolves wake.
+    unsubscribe = await app.db.subscribe(id, abort);
+    signal.throwIfAborted();
+    let data = await delta(app, ctx, id, since);
+    if (!data.events.length && !data.hasMore && !data.reset) {
+      await wake.promise;
+      signal.throwIfAborted();
+      const current = await identity();
+      if (current.userId !== ctx.userId) throw new Fault(401,'UNAUTHORIZED','Подключите ассистента заново.');
+      data = await delta(app, current, id, since);
+    }
+    const idle = !data.events.length && !data.hasMore && !data.reset;
+    const cursor = idle ? since : data.cursor;
+    headers.set('Most-Cursor', cursor);
+    return Response.json({ ...data, cursor, idle }, {headers});
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    unsubscribe?.();
+    release();
+  }
+}
+
 export async function stream(
   app: App,
   identity: () => Promise<Ctx>,
@@ -232,8 +305,7 @@ export async function stream(
   headers: Headers,
 ) {
   const key = ctx.userId;
-  if ((active.get(key) ?? 0) >= 6) throw new Fault(429, 'RATE_LIMITED', 'Слишком много открытых потоков.', {retryAfter: 5});
-  active.set(key, (active.get(key) ?? 0) + 1);
+  const release = reserve(key);
   let unsubscribe: (() => void) | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let output: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -245,9 +317,7 @@ export async function stream(
     unsubscribe?.();
     clearInterval(heartbeat);
     request.signal.removeEventListener('abort', stop);
-    const remaining = (active.get(key) ?? 1) - 1;
-    if (remaining) active.set(key, remaining);
-    else active.delete(key);
+    release();
     output?.close();
   }
   function send(text: string) {

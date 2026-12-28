@@ -427,6 +427,15 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     await guest.page.click('.choice:text-is("ChatGPT")');
     const page = guest.page;
     let agent = remote.page;
+    // Simulate only the browser registry. Tool execution uses real HTTP and database.
+    await remote.context.addInitScript(()=>{
+      const tools = new Map();
+      Object.defineProperty(document,'modelContext',{value:{registerTool:(tool:any)=>tools.set(tool.name,tool)}});
+      (window as any).executeMost = async (name:string,args:object)=>{
+        const result = await tools.get(name).execute(args);
+        return JSON.parse(result.content[0].text);
+      };
+    });
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
         value: {
@@ -456,6 +465,9 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
       input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
     }, code);
     assert.equal(await page.inputValue('.mostCode'),code);
+    const rights = page.getByLabel('Права ассистента');
+    assert.equal(await rights.inputValue(),'basic');
+    await rights.selectOption('expanded');
     await page.click('.welcome .action');
     await page.waitForSelector('.welcome h1:has-text("Ждём ассистента")');
     await agent.click('.pairing .action');
@@ -475,6 +487,19 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     assert.equal(await fresh.page.locator('article').count(), 0);
     await fresh.context.close();
     assert.equal(await agent.locator('#access').isVisible(), false);
+    const ax = await agent.evaluate(async()=>{
+      const execute=(window as any).executeMost;
+      const tools=await execute('project_actions',{});
+      const graph=await execute('project_action',{name:'graph',args:{}});
+      return {tools:tools.actions.call.tools,count:graph.result.items.length};
+    });
+    assert.ok(ax.tools.includes('uploadText') && !ax.tools.includes('invite'));
+    assert.ok(ax.count>0);
+    await agent.getByText('Действия ассистента',{exact:true}).click();
+    await agent.getByLabel('Операция',{exact:true}).selectOption('members');
+    await agent.getByText('Выполнить',{exact:true}).click();
+    await agent.locator('details pre[role=status]').filter({hasText:'memberId'}).waitFor();
+    await agent.getByText('Действия ассистента',{exact:true}).click();
     await agent.click('#create summary');
     await agent.fill('[name=title]', 'Подготовить демо');
     await agent.fill('[name=due]', '2027-01-21');
