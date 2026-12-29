@@ -238,6 +238,26 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
   }
   const publicDir = join(import.meta.dirname, '..', 'public'), assets = new Set(await readdir(publicDir).catch(() => [] as string[]));
 
+  // Notify only requests for the approved challenge. Timed rechecks cover other replicas.
+  const approvals = new Map<string, Set<() => void>>();
+  function waitForApproval(hash: string, signal: AbortSignal, ms: number) {
+    return new Promise<void>(resolve => {
+      const group = approvals.get(hash) ?? new Set<() => void>();
+      approvals.set(hash,group);
+      const timer = setTimeout(finish,ms);
+      function finish() {
+        clearTimeout(timer);
+        signal.removeEventListener('abort',finish);
+        group.delete(finish);
+        if (!group.size) approvals.delete(hash);
+        resolve();
+      }
+      group.add(finish);
+      signal.addEventListener('abort',finish,{once:true});
+      if (signal.aborted) finish();
+    });
+  }
+
   async function bridge(request: Request, url: URL, meta: Meta) {
     const path = url.pathname,
       id = path.slice('/most/'.length).replace(/\/device$/, '');
@@ -280,14 +300,30 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         if (!/^[\w-]{43}$/.test(nonce)) return page('Скопируйте новый запрос в Замысле.',401);
         const credentials = webCredentials(o.secret,id,nonce);
         grant = credentials.token;
-        const [pending] = await app.db.query(
+        const challenge = sha(id+':'+credentials.code);
+        const isPending = async () => (await app.db.query(
           `select 1 from most_devices d join sessions s on s.token_hash=d.session_hash and s.expires_at>now()
            join memberships m on m.id=d.member_id and m.removed_at is null and m.user_id=s.user_id
            where d.project_id=$1 and d.device_hash=$2 and d.challenge_hash=$3 and d.expires_at>now()`,
-          [id,sha(grant),sha(id+':'+credentials.code)]);
+          [id,sha(grant),challenge])).length > 0;
+        let pending = await isPending();
         if (pending && readOnly) {
-          meta.op='most.html.unconfirmed';
-          return page('Сначала подтвердите код в Замысле.',401);
+          rate('most-wait:'+meta.ip,60,60);
+          const deadline = Date.now()+12000;
+          meta.op='most.html.wait';
+          while (pending && !request.signal.aborted && Date.now()<deadline) {
+            await waitForApproval(challenge,request.signal,Math.min(3000,deadline-Date.now()));
+            if (request.signal.aborted) break;
+            pending = await isPending();
+          }
+          if (request.signal.aborted) return new Response(null,{status:499,headers});
+          if (pending) {
+            meta.op='most.html.wait_timeout';
+            const retry = escape(origin+path+'?project='+encodeURIComponent(nonce)+'&retry='+randomUUID());
+            return page('<h1>Ожидание подтверждения</h1><p>Покажи код с первой страницы. Только после подтверждения пользователем открой ссылку ниже.</p><a href="'+retry+'">Прочитать проект после подтверждения</a>',202);
+          }
+          // No notification grants access. Always revalidate membership, session and approval below.
+          meta.op='most.html.resume';
         }
         if (pending && codeOnly) {
           meta.op='most.html.code';
@@ -352,9 +388,13 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       else if (action === 'revoke') rate('revoke:' + meta.ip, 60, 60);
       else rate('pair:' + meta.ip, 15, 300);
       if (['pair','approve','status','revoke'].includes(action)) meta.op = 'most.' + action;
-      return device(app, id, cookie(request), body, headers, (key) =>
+      const response = await device(app, id, cookie(request), body, headers, (key) =>
         headers.set('Set-Cookie', cookieValue(deviceName, key, 604800, 'Strict')),
       );
+      if (action === 'approve' && response.ok) {
+        approvals.get(sha(id+':'+body.code))?.forEach(wake => wake());
+      }
+      return response;
     }
     const post = request.method === 'POST',
       accept = request.headers.get('accept') || '*/*';

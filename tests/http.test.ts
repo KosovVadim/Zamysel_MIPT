@@ -695,9 +695,18 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
     const nonce=await issue(), href=path+'?access='+nonce;
     assert.notEqual(nonce,await issue());
     const connect = path+'?connect='+nonce, project = path+'?project='+nonce;
-    const early = await anon.raw('GET',project);
-    assert.equal(early.status,401);
-    assert.doesNotMatch(await early.text(),/Код подключения:|Private single link/);
+    // A client may batch both pages before it shows the code.
+    const started = Date.now();
+    const [codePage,early] = await Promise.all([anon.raw('GET',connect),anon.raw('GET',project)]);
+    assert.equal(early.status,202);
+    assert.ok(Date.now()-started >= 11500 && Date.now()-started < 20000);
+    assert.match(early.headers.get('cache-control')!,/no-store/);
+    const waiting = await early.text();
+    assert.doesNotMatch(waiting,/Код подключения:|Private single link/);
+    assert.match(await codePage.text(),/Код подключения:/);
+    const retry = new URL(/href="([^"]+)"/.exec(waiting)![1].replaceAll('&amp;','&'));
+    assert.equal(retry.origin,origin);
+    assert.ok(retry.searchParams.has('retry'));
     const first=await anon.raw('GET',href);
     assert.match(first.headers.get('cache-control')!,/no-store/);
     const html=await first.text();
@@ -705,8 +714,16 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
     const code=/Код подключения: (\d{8})/.exec(html)![1];
     assert.equal(await (await anon.raw('GET',href)).text(),html);
     assert.ok((await (await anon.raw('GET',connect)).text()).includes(code));
+    let returned = false;
+    const held = anon.raw('GET',project).then(r=>{ returned=true; return r; });
+    await new Promise(resolve=>setTimeout(resolve,250));
     assert.equal((await peer.raw('POST',device,{action:'approve',code})).status,422);
+    assert.equal(returned,false);
     assert.equal((await owner.raw('POST',device,{action:'approve',code})).status,200);
+    const resumed = await held;
+    assert.equal(resumed.status,200);
+    assert.match(await resumed.text(),/Private single link/);
+    assert.match(await (await fetch(retry)).text(),/Private single link/);
     assert.equal((await anon.raw('GET',connect)).status,410);
     assert.match(await (await anon.raw('GET',project)).text(),/Private single link/);
     for(const suffix of ['', '&refresh=1']) {
