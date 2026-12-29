@@ -138,7 +138,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
   }
   async function waitForRead(pairingId) {
     const open = button('Открыть проект', leave, 'later');
-    show(2, 'Ждём ассистента', 'Напиши ассистенту «Ввёл код», чтобы он снова открыл ссылку.', null, open);
+    show(2, 'Ждём ассистента', 'Напиши ассистенту «Ввёл код», чтобы он открыл вторую ссылку.', null, open);
     const step = revision;
     let state;
     try { state = await waitForAssistant(projectId, pairingId, () => live(step)); }
@@ -151,7 +151,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
       show(2, 'Доступ закрыт', 'Получи новый код в чате.', null, [button('Подключить заново', viaLink), skip()]);
     } else {
       show(2, 'Пока нет подтверждения', state === 'offline' ? 'Проверь соединение и попробуй ещё раз.' :
-        'Попроси ассистента открыть ссылку в том же браузере и показать задачи.',
+        'Попроси ассистента открыть вторую ссылку из запроса и показать задачи.',
         null, [button('Проверить ещё раз', () => waitForRead(pairingId)), open]);
     }
   }

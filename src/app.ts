@@ -252,7 +252,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response(null, { status: 405, headers });
     const deviceName = (secure ? '__Host-' : '') + 'most_' + id;
     // Explicit cookie-free, read-only HTML transport for agents with URL fetch only.
-    if (!path.endsWith('/device') && (url.searchParams.has('html') || url.searchParams.has('access') || url.searchParams.has('grant'))) {
+    if (!path.endsWith('/device') && (url.searchParams.has('html') || url.searchParams.has('connect') || url.searchParams.has('project') || url.searchParams.has('access') || url.searchParams.has('grant'))) {
       headers.set('Content-Type', 'text/html; charset=utf-8');
       headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
       headers.set('Referrer-Policy','no-referrer');
@@ -261,7 +261,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         '<!doctype html><html lang="ru"><meta charset="utf-8"><title>МОСТ</title><main>'+body+'</main></html>', {status,headers});
       if (request.method === 'HEAD') return page('');
       if (request.method !== 'GET') return page('Только чтение.',405);
-      const nonce = url.searchParams.get('access');
+      const codeOnly = url.searchParams.has('connect');
+      const readOnly = url.searchParams.has('project');
+      const nonce = url.searchParams.get('connect') ?? url.searchParams.get('project') ?? url.searchParams.get('access');
       const mode = nonce !== null ? 'read' : url.searchParams.get('html') ?? 'read';
       meta.op = mode === 'pair' ? 'most.html.pair' : 'most.html.read';
       if (mode === 'pair') {
@@ -283,6 +285,15 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
            join memberships m on m.id=d.member_id and m.removed_at is null and m.user_id=s.user_id
            where d.project_id=$1 and d.device_hash=$2 and d.challenge_hash=$3 and d.expires_at>now()`,
           [id,sha(grant),sha(id+':'+credentials.code)]);
+        if (pending && readOnly) {
+          meta.op='most.html.unconfirmed';
+          return page('Сначала подтвердите код в Замысле.',401);
+        }
+        if (pending && codeOnly) {
+          meta.op='most.html.code';
+          return page('<h1>Код подключения: '+credentials.code+'</h1><p>Покажи только код. Дождись подтверждения и открой вторую ссылку из сообщения пользователя.</p>');
+        }
+        if (codeOnly) return page('Код уже использован или истёк. После подтверждения открой вторую ссылку.',410);
         if (pending) {
           meta.op='most.html.pending';
           return page('<h1>Код подключения: '+credentials.code+'</h1><p>Покажи только код. После подтверждения снова открой исходную ссылку пользователя. Не публикуй адрес.</p>');
@@ -304,7 +315,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         if (value !== null) raw[field]=value;
       }
       const ctx = {userId:user.userId,channel:'web' as const};
-      const link = (action: string, extra = '') => escape(path+(nonce !== null ? '?access='+encodeURIComponent(nonce) : '?grant='+encodeURIComponent(grant))+'&action='+action+extra);
+      const link = (action: string, extra = '') => escape(path+(nonce !== null ? (readOnly ? '?project=' : '?access=')+encodeURIComponent(nonce) : '?grant='+encodeURIComponent(grant))+'&action='+action+extra);
       let data: {result:unknown};
       try {
         if (action === 'overview' || (action === 'search' && !raw.text?.trim())) {

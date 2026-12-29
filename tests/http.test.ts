@@ -694,14 +694,21 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
     const issue=async()=> (await (await owner.raw('POST',device,{action:'issue'})).json()).nonce;
     const nonce=await issue(), href=path+'?access='+nonce;
     assert.notEqual(nonce,await issue());
+    const connect = path+'?connect='+nonce, project = path+'?project='+nonce;
+    const early = await anon.raw('GET',project);
+    assert.equal(early.status,401);
+    assert.doesNotMatch(await early.text(),/Код подключения:|Private single link/);
     const first=await anon.raw('GET',href);
     assert.match(first.headers.get('cache-control')!,/no-store/);
     const html=await first.text();
     assert.doesNotMatch(html,/Private single link/);
     const code=/Код подключения: (\d{8})/.exec(html)![1];
     assert.equal(await (await anon.raw('GET',href)).text(),html);
+    assert.ok((await (await anon.raw('GET',connect)).text()).includes(code));
     assert.equal((await peer.raw('POST',device,{action:'approve',code})).status,422);
     assert.equal((await owner.raw('POST',device,{action:'approve',code})).status,200);
+    assert.equal((await anon.raw('GET',connect)).status,410);
+    assert.match(await (await anon.raw('GET',project)).text(),/Private single link/);
     for(const suffix of ['', '&refresh=1']) {
       const read=await anon.raw('GET',href+suffix);
       assert.equal(read.status,200);
@@ -710,6 +717,7 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
     assert.equal((await anon.raw('GET',href+'&action=write')).status,403);
     await owner.raw('POST',device,{action:'revoke'});
     assert.equal((await anon.raw('GET',href)).status,401);
+    assert.equal((await anon.raw('GET',project)).status,401);
   });
   await owner.call('POST','/auth/logout');
   assert.equal((await readNext(path)).status,401);
