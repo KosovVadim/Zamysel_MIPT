@@ -1,3 +1,4 @@
+import {mostJobs} from '../src/most-jobs.ts';
 // Experimental GET transport. Never mount on the application router or accept a database URL.
 import { randomUUID } from 'node:crypto';
 import { mkdtemp,rm } from 'node:fs/promises';
@@ -34,8 +35,12 @@ export async function mostLab(origin:string, clock=Date.now) {
   const {memberId}=await access.acceptInvite(agent,new URL(invitation.url).hash.slice('#invite='.length));
   const session=await access.openSession(agent.userId);
   const path='/most/'+id+'/'+secret();
+  const pairing=randomUUID(), jobs=mostJobs(graph);
+  await db.query(`insert into most_devices(device_hash,project_id,member_id,session_hash,expires_at,activated_at,automation,pairing_id)
+    values ($1,$2,$3,$4,now()+interval '15 minutes',now(),true,$5)`,[sha(path),id,memberId,sha(session),pairing]);
+  const stopJobs=jobs.start();
   const expires=clock()+900_000;
-  type Ticket={apply:(guard:(tx:Sql)=>Promise<void>)=>Promise<unknown>;until:number;receipt?:Promise<unknown>};
+  type Ticket={draft?:unknown;queued?:Promise<Record<string,any>>;apply:(guard:(tx:Sql)=>Promise<void>)=>Promise<unknown>;until:number;receipt?:Promise<unknown>};
   const tickets=new Map<string,Ticket>();
   let budget=100;
   async function handle(req:Request) {
@@ -48,6 +53,7 @@ export async function mostLab(origin:string, clock=Date.now) {
     await access.sessionUser(session);
     const {role}=await graph.manifest(agent,id);
     const action=q.get('action');
+    if(action==='job') return reply(await jobs.get(pairing,q.get('jobId')||''));
     if(action==='file') return reply(await files.read(agent,id,q.get('id')||''));
     if(!action || action==='read') {
       const {items}=await graph.list(agent,{projectId:id,mode:'list',limit:100});
@@ -56,6 +62,7 @@ export async function mostLab(origin:string, clock=Date.now) {
         'К исходному пути добавь ?action=prepare&type=task&title=Тест или type=note. Кодируй значения URL.',
         'Можно добавить text, для задачи status=todo|doing|blocked|done, dueDate, result. Для правки добавь id и version, укажи только изменяемые поля.',
         'Пакет: action=prepare&batch=URL-кодированный массив объектов. Файл: action=prepare&type=file&name=Итог.md&text=Текст. Читать через action=file и id.',
+        'Для отложенной обработки карточек вместо commit можно открыть action=enqueue с ticket, затем action=job с jobId. Только done означает успех.',
         'Сверь change с просьбой пользователя. Если всё совпадает, открой тот же путь с ?action=commit&ticket=ЗНАЧЕНИЕ из ответа. Успех только при ok=true.'
       ]});
     }
@@ -90,13 +97,20 @@ export async function mostLab(origin:string, clock=Date.now) {
       }
       budget--;
       const ticket=secret(), until=Math.min(expires,clock()+60000);
-      tickets.set(ticket,{apply,until});
+      tickets.set(ticket,{apply,until,draft:Array.isArray(d)||d.type!=='file'?d:undefined});
       return reply({state:'prepared',change:d,ticket,until,
         next:'Сверь правку. Для записи подставь ticket в инструкцию из обзора.'});
     }
-    if(action!=='commit'||q.size!==2) return reply({error:'invalid action'},422);
+    if((action!=='commit' && action!=='enqueue')||q.size!==2) return reply({error:'invalid action'},422);
     const entry=tickets.get(q.get('ticket')??'');
     if(!entry || entry.until<=clock()) return reply({error:'unknown or expired ticket'},410);
+    if(action==='enqueue') {
+      if(!entry.draft || entry.receipt) return reply({error:'not queueable'},409);
+      entry.queued??=jobs.enqueue(pairing,{requestId:sha(q.get('ticket')!),draft:entry.draft});
+      const job=await entry.queued;
+      return reply(await jobs.get(pairing,job.jobId),202);
+    }
+    if(entry.queued) return reply({error:'already queued'},409);
     // Share an in-flight commit across simultaneous previews and retries.
     entry.receipt??=entry.apply(async tx=>{
       const [active]=await tx.query(
@@ -107,7 +121,7 @@ export async function mostLab(origin:string, clock=Date.now) {
     return reply(await entry.receipt);
   }
   return {
-    url:origin+path, close:async()=>{await files.stop();await db.close();await rm(dir,{recursive:true,force:true});}, revoke:()=>access.closeSession(session),
+    url:origin+path, close:async()=>{await stopJobs();await files.stop();await db.close();await rm(dir,{recursive:true,force:true});}, revoke:()=>access.closeSession(session),
     remove:()=>access.removeMember(owner,id,memberId),
     fetch:async(req:Request)=>{
       try { return await handle(req); }

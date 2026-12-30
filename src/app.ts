@@ -1,3 +1,4 @@
+import { mostJobs } from './most-jobs.ts';
 import { automate, mostDraft, draftGuide } from './most-draft.ts';
 import {activate,device,pairedUser,issueLink,webCredentials} from './most-device.ts';
 import {delta,most,mostLink,negotiate,stream,waitForEvent} from './most.ts';
@@ -34,6 +35,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     `${name}=${value ?? ''}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${value ? maxAge : 0}${secure ? '; Secure' : ''}`;
   const sessionCookie = (value: string | null) => cookieValue(cookieName, value, LIMITS.sessionDays * 86_400, 'Strict');
   const access = new Access(o.db, origin, o.secret), graph = new Graph(o.db), search = new Search(o.db, o.embedder), oauth = new OAuth(o.db, access, origin);
+  const jobs=mostJobs(graph);
   const events = deadlineEvents(o.db,o.secret,o.eventSender);
   const social = new SocialSignIn(o.db, access, origin, o.socialSignIn ?? {}, o.providerFetch);
   const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
@@ -294,8 +296,16 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       meta.op='most.http';
       if (request.method==='HEAD') return new Response(null,{headers});
       if (request.method==='POST') {
-        if (!user.automation || !['save','upload'].includes(action)) throw new Fault(403,'PROJECT_SCOPE','Запись без подтверждения не разрешена.');
+        if (!user.automation || !['save','upload','enqueue','cancel'].includes(action)) throw new Fault(403,'PROJECT_SCOPE','Запись без подтверждения не разрешена.');
         rate('most-save:'+ctx.userId,60,60);
+        if(action==='enqueue') {
+          const job=await jobs.enqueue(user.pairingId,await json(request));
+          return Response.json(job,{headers,status:job.state==='queued'?202:200});
+        }
+        if(action==='cancel') {
+          const body=await json(request,1024);
+          return Response.json(await jobs.cancel(user.pairingId,String(body.jobId??'')),{headers});
+        }
         if(action==='upload') {
           const mime=request.headers.get('content-type')?.split(';')[0]??'';
           const name=decodeURIComponent(request.headers.get('most-filename')??'').trim();
@@ -321,6 +331,8 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         return waitForEvent(app,identify,ctx,id,since,request,headers,Number(url.searchParams.get('timeout')??25));
       if (action==='changes' && request.headers.get('accept')==='text/event-stream')
         return stream(app,identify,ctx,id,since,request,headers);
+      if (action==='job' && user.automation)
+        return Response.json(await jobs.get(user.pairingId,url.searchParams.get('jobId')??''),{headers});
       if (action==='download' && user.automation) {
         const file=await files.read(ctx,id,url.searchParams.get('id')??'',undefined,true);
         return transfer(request,new URL(file.downloadUrl!),meta);
@@ -418,7 +430,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       }
       rate('user:' + user.userId,600,60);
       const action = url.searchParams.get('action') || 'overview';
-      if (!['overview','mine','tasks','notes','context','search','get','history','tools','inspect','invoke','changes','file'].includes(action)) return page('Действие недоступно.',403);
+      if (!['overview','mine','tasks','notes','context','search','get','history','tools','inspect','invoke','changes','file','job'].includes(action)) return page('Действие недоступно.',403);
       const raw: Record<string,string> = {action};
       for (const field of ['id','text','page','tool','args']) {
         const value = url.searchParams.get(field);
@@ -428,7 +440,12 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       const link = (action: string, extra = '') => escape(path+(nonce !== null ? (readOnly ? '?project=' : '?access=')+encodeURIComponent(nonce) : '?grant='+encodeURIComponent(grant))+'&action='+action+extra);
       let resume='', data: {result:unknown};
       try {
-        if (action==='changes') {
+        if (action==='job') {
+          if (!user.automation) throw new Fault(403,'PROJECT_SCOPE','Очередь недоступна.');
+          const job=await jobs.get(user.pairingId,url.searchParams.get('jobId')??'');
+          data={result:job};
+          if(job.state==='queued') resume='<a href="'+link('job','&jobId='+job.jobId+'&retry='+randomUUID())+'">Проверить исполнение</a>';
+        } else if (action==='changes') {
           const since=url.searchParams.get('since');
           if (!since) throw new Fault(422,'VALIDATION','Используйте ссылку изменений из обзора.');
           const delivery=await delta(app,ctx,id,since);
@@ -468,7 +485,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
             '<a href="'+link('inspect','&tool='+encodeURIComponent(t.name))+'">'+escape(t.name)+'</a>').join(' ') : '')
         : '';
       const transport=(user.automation || user.expanded ? '<p>Чтение файлов: action=file, id и page от 1.</p>' : '')+
-        (user.automation && nonce ? '<p>Для клиента с HTTP разрешена запись без подтверждения по запросу пользователя. POST на этот же путь с единственным параметром ?action=save. Заголовок Most-Project — значение project из исходного URL. JSON: {"requestId":"новый уникальный ключ","draft":объект или массив правок}. При повторе сохраните ключ и тело. Проверьте ok. Если доступен только просмотр ссылок, используйте черновик.</p>' : '');
+        (user.automation && nonce ? '<p>Для клиента с HTTP разрешена запись без подтверждения по запросу пользователя. POST на этот же путь с единственным параметром ?action=save. Заголовок Most-Project — значение project из исходного URL. JSON: {"requestId":"новый уникальный ключ","draft":объект или массив правок}. При повторе сохраните ключ и тело. Проверьте ok. Для отложенной обработки задач и заметок отправьте такое же тело на ?action=enqueue вместо save. Сохраните jobId. Проверьте action=job и jobId на странице чтения. Только done означает успех. Для отмены ожидающего поручения POST ?action=cancel с jobId в JSON. Если доступен только просмотр ссылок, используйте черновик.</p>' : '');
       return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history','tools'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav>'+resume+transport+guide+'<p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
     }
     if (path.endsWith('/device')) {
@@ -659,7 +676,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (meta.op !== 'static') log({ op: meta.op, status: response.status, code: meta.code, ms: Math.round(performance.now() - started), bytes: meta.bytes, traceId: meta.traceId });
     return response;
   }
-  const app = { db: o.db, origin, access, graph, search, files, oauth, events, fetch, createProject, reportNode };
+  const app = { jobs, db: o.db, origin, access, graph, search, files, oauth, events, fetch, createProject, reportNode };
   return app;
 }
 type Meta = { traceId: string; op: string; code: string; ip: string; bytes?: number };

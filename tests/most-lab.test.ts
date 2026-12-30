@@ -52,6 +52,19 @@ test('MOST lab: GET-only member, receipt, preview, conflict and revocation',asyn
   const file=await (await fetch(upload)).json();
   assert.ok(file.ok && file.fileId);
   assert.equal((await (await fetch(url+'?action=file&id='+file.fileId)).json()).title,'Тест.txt');
+  const queuedLink=await commit({type:'note',title:'Из очереди'});
+  const enqueue=queuedLink.replace('action=commit','action=enqueue');
+  const job=await (await fetch(enqueue)).json();
+  assert.ok(job.jobId,JSON.stringify(job));
+  assert.equal((await fetch(queuedLink)).status,409);
+  assert.equal((await (await fetch(enqueue)).json()).jobId,job.jobId);
+  let state=job.state;
+  for(let i=0;i<60 && state==='queued';i++) {
+    await new Promise(resolve=>setTimeout(resolve,100));
+    state=(await (await fetch(url+'?action=job&jobId='+job.jobId)).json()).state;
+  }
+  assert.equal(state,'done');
+  assert.equal((await read()).items.filter((o:any)=>o.title==='Из очереди').length,1);
   const pending=await commit({...note,title:'Отозвано'});
   await lab.remove();
   assert.equal((await fetch(pending)).status,404);

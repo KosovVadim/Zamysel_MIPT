@@ -126,6 +126,10 @@ export async function most(
     actions.save={method:'POST',href:path+'?action=save',maxBatch:50,atomic:true,
       body:{requestId:'<unique-id>',draft:[{type:'task',title:'<title>'}]},
       retry:'Reuse requestId and the identical body. A file must be sent separately.'};
+    actions.enqueue={method:'POST',href:path+'?action=enqueue',body:{requestId:'<unique-id>',draft:[{type:'note',title:'<title>'}]},
+      instructions:'Queued is not saved. Check jobId with action=job. Never resubmit via save.'};
+    actions.job={...read('job'),params:['jobId']};
+    actions.cancel={method:'POST',href:path+'?action=cancel',body:{jobId:'<jobId>'}};
     actions.upload={method:'POST',href:path+'?action=upload',headers:['Most-Filename','Content-Type','Idempotency-Key'],body:'bytes'};
     actions.download={...read('download'),params:['id']};
     actions.file={...read('file'),params:['id','page']};
@@ -175,7 +179,7 @@ export async function most(
       const { cursor: _, ...info } = manifest;
       result = {
         ...info,
-        operations: linkMode==='draft' ? ['draft'] : linkMode==='save' ? ['save','upload','download','file'] : expanded ? available(owner) : ['create', 'patch'],
+        operations: linkMode==='draft' ? ['draft'] : linkMode==='save' ? ['save','upload','download','file','enqueue','job','cancel'] : expanded ? available(owner) : ['create', 'patch'],
         permissions: linkMode==='draft' ? ['read'] : linkMode==='save' ? ['read','write_tasks_and_notes','files'] : expanded ? permissions : ['read','write_tasks_and_notes'],
         members: (await app.access.members(ctx, id)).items,
       };

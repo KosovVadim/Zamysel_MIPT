@@ -25,6 +25,9 @@ export function mostClient(link,request=fetch) {
   return {
     key:createHash('sha256').update(path+':'+nonce).digest('hex'),
     send,
+    enqueue:(draft,requestId)=>send('enqueue',{body:{draft,requestId}}),
+    job:jobId=>send('job&jobId='+encodeURIComponent(jobId)),
+    cancel:jobId=>send('cancel',{body:{jobId}}),
     save:(draft,requestId)=>send('save',{body:{draft,requestId}}),
     async upload(name,mime,bytes,requestId) {
       if(!requestId) throw Error('Укажите requestId');
