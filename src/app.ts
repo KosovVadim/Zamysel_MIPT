@@ -1,3 +1,4 @@
+import { mostDraft, draftGuide } from './most-draft.ts';
 import {activate,device,pairedUser,issueLink,webCredentials} from './most-device.ts';
 import {delta,most,mostLink,negotiate,stream,waitForEvent} from './most.ts';
 import { deadlineEvents } from './deadline-events.ts';
@@ -271,6 +272,18 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     meta.op = 'most';
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response(null, { status: 405, headers });
     const deviceName = (secure ? '__Host-' : '') + 'most_' + id;
+    if (url.searchParams.has('draft') && !path.endsWith('/device')) {
+      meta.op = 'most.draft';
+      headers.set('X-Robots-Tag','noindex, nofollow, noarchive');
+      if (request.method !== 'POST') {
+        headers.set('Content-Type','text/html; charset=utf-8');
+        return new Response(request.method === 'HEAD' ? null : await readFile(join(publicDir,'most-draft.html')), {headers});
+      }
+      sameOrigin(request);
+      rate('most-draft:'+meta.ip,120,60);
+      return Response.json(await mostDraft(app,id,cookie(request),url.searchParams.get('draft')!,
+        await json(request,32768),meta.traceId), {headers});
+    }
     // Explicit cookie-free, read-only HTML transport for agents with URL fetch only.
     if (!path.endsWith('/device') && (url.searchParams.has('html') || url.searchParams.has('connect') || url.searchParams.has('project') || url.searchParams.has('access') || url.searchParams.has('grant'))) {
       headers.set('Content-Type', 'text/html; charset=utf-8');
@@ -372,7 +385,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         if (ttvMs !== undefined) log({op:'most.activated',ttvMs});
       }
       const next = (data.result as {nextCursor?:string}|null)?.nextCursor;
-      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav><p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p><pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
+      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav><p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
     }
     if (path.endsWith('/device')) {
       sameOrigin(request);

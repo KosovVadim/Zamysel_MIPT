@@ -80,7 +80,7 @@ export async function device(
 export async function pairedUser(app: App, id: string, token?: string) {
   const [row] = token
     ? await app.db.query(
-        `select m.user_id, d.activated_at, d.expanded from most_devices d
+        `select m.user_id, m.role, d.pairing_id, d.activated_at, d.expanded from most_devices d
     join memberships m on m.id=d.member_id and m.project_id=d.project_id and m.removed_at is null
     join sessions s on s.token_hash=d.session_hash and s.user_id=m.user_id and s.expires_at>now()
     where d.challenge_hash is null and d.project_id=$1 and d.device_hash=$2 and d.expires_at>now()`,
@@ -88,7 +88,7 @@ export async function pairedUser(app: App, id: string, token?: string) {
       )
     : [];
   if (!row) throw new Fault(401, 'UNAUTHORIZED', 'Подтвердите доступ к проекту.');
-  return { userId: row.user_id as string, active: !!row.activated_at, expanded: !!row.expanded };
+  return { pairingId: row.pairing_id as string, role: row.role as string, userId: row.user_id as string, active: !!row.activated_at, expanded: !!row.expanded };
 }
 
 // The first successful read wins, even with multiple tabs.

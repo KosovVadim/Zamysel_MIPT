@@ -740,3 +740,46 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
   assert.equal((await readNext(path)).status,401);
   await client.close();
 });
+
+test('MOST draft: session-bound review, member attribution, replay, conflict and revocation', async () => {
+  const owner=browser(), member=browser(), anon=browser();
+  for (const [client,login] of [[owner,'draft-owner'],[member,'draft-member']] as const)
+    await client.call('POST','/auth/signup',{login,name:login,password:'пароль-для-теста'});
+  const {id}=await owner.call('POST','/projects',{name:'Черновики',requestId:'new'});
+  const path='/most/'+id, device=path+'/device';
+  const invite=await owner.call('POST','/projects/'+id+'/invites',{requestId:'invite'});
+  await member.call('POST','/invites/accept',{token:new URL(invite.url).hash.slice(8)});
+  const {nonce}=await (await member.raw('POST',device,{action:'issue'})).json();
+  const page=await (await anon.raw('GET',path+'?connect='+nonce)).text();
+  const code=/Код подключения: (\d{8})/.exec(page)![1];
+  const {pairingId}=await (await member.raw('POST',device,{action:'approve',code})).json();
+  const overview=await (await anon.raw('GET',path+'?project='+nonce)).text();
+  const url=path+'?draft='+pairingId;
+  assert.ok(overview.includes(origin+url+'#'));
+  const draft={type:'task',title:'Проверить МОСТ',text:'Привет, мир & + #'};
+  const save={action:'save',draft};
+  assert.equal((await anon.raw('GET',url)).status,200);
+  assert.equal((await anon.raw('POST',url,save)).status,401);
+  assert.equal((await owner.raw('POST',url,save)).status,403);
+  assert.equal((await member.raw('POST',url,save,{Origin:'https://example.org'})).status,403);
+  for (const extra of [{role:'owner'},{type:'node'},{userId:randomUUID()}])
+    assert.equal((await member.raw('POST',url,{...save,draft:{...draft,...extra}})).status,422);
+  const preview=await (await member.raw('POST',url,{action:'preview',draft})).json();
+  assert.equal(preview.actor.role,'member');
+  assert.equal(preview.change.fields.description,draft.text);
+  const rows=()=>app.db.query('select o.*,m.role from objects o join memberships m on m.id=o.updated_by where o.project_id=$1 and o.title=$2',[id,draft.title]);
+  assert.equal((await rows()).length,0);
+  const saved=await (await member.raw('POST',url,save)).json();
+  assert.equal(saved.ok,true);
+  assert.deepEqual(await (await member.raw('POST',url,save)).json(),saved);
+  assert.equal((await rows()).length,1);
+  assert.equal((await rows())[0].role,'member');
+  const patch={type:'task',id:saved.objectId,version:String(saved.version),status:'done'};
+  assert.equal((await member.raw('POST',url,{action:'save',draft:patch})).status,200);
+  assert.equal((await rows())[0].fields.status,'done');
+  assert.equal((await member.raw('POST',url,{action:'preview',draft:patch})).status,409);
+  const note={type:'note',title:'Решение',text:'Согласовано'};
+  assert.equal((await member.raw('POST',url,{action:'preview',draft:note})).status,200);
+  await member.raw('POST',device,{action:'revoke'});
+  assert.equal((await member.raw('POST',url,{action:'save',draft:note})).status,403);
+});

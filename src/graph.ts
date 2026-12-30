@@ -157,11 +157,14 @@ export class Graph {
     return result;
   }
 
-  async mutate(ctx: Ctx, projectId: string, ops: Operation[], traceId: string): Promise<{ results: (OpResult | OpFailure)[] }> {
+  async mutate(ctx: Ctx, projectId: string, ops: Operation[], traceId: string, authorize?: (tx: Sql, me: Member) => Promise<void>): Promise<{ results: (OpResult | OpFailure)[] }> {
     await requireMember(this.db, ctx, projectId);
     const results: (OpResult | OpFailure)[] = [];
     for (const op of ops) {
-      try { results.push(await write(this.db, ctx, projectId, (tx, me) => this.#once(tx, ctx, projectId, me, op))); }
+      try { results.push(await write(this.db, ctx, projectId, async (tx, me) => {
+        await authorize?.(tx, me);
+        return this.#once(tx, ctx, projectId, me, op);
+      })); }
       catch (e) {
         if (!(e instanceof Fault)) console.error(JSON.stringify({ level: 'error', op: `mutate.${op.op}`, traceId, error: (e as Error).message }));
         const f = e instanceof Fault ? e : new Fault(500, 'INTERNAL', 'Не удалось сохранить изменение. Повторите с тем же requestId.');
