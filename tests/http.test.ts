@@ -805,3 +805,18 @@ test('MOST draft: session-bound review, member attribution, replay, conflict and
   await member.raw('POST',device,{action:'revoke'});
   assert.equal((await member.raw('POST',url,{action:'save',draft:note})).status,403);
 });
+
+test('MOST public reader diagnostics are fresh and never issue credentials',async()=>{
+  const rules=await fetch(origin+'/robots.txt');
+  assert.equal(rules.status,200);
+  assert.match(rules.headers.get('content-type')!,/text\/plain/);
+  assert.match(await rules.text(),/Allow: \//);
+  const a=await fetch(origin+'/most-check?grant=ignored');
+  const html=await a.text();
+  assert.equal(a.status,200);
+  assert.equal(a.headers.get('set-cookie'),null);
+  assert.match(a.headers.get('cache-control')!,/no-store/);
+  assert.doesNotMatch(html,/ignored|grant=|Код подключения:/);
+  assert.notEqual(html,await (await fetch(origin+'/most-check')).text());
+  assert.equal(await (await fetch(origin+'/most-check',{method:'HEAD'})).text(),'');
+});

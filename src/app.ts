@@ -661,6 +661,20 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
           response = new Response(request.method === 'HEAD' ? null : html.replace('</head>', () => (card ? inviteMeta(origin, id, card.name) : '') + '</head>'), { headers });
         }
       }
+      else if (['GET','HEAD'].includes(request.method) && (path==='/robots.txt'||path==='/most-check')) {
+        const robots=path==='/robots.txt';
+        const content=robots ? [
+          'User-agent: *','Allow: /','Disallow: /api/','Disallow: /oauth/','Disallow: /auth/',
+          'Disallow: /files/','Disallow: /mcp',''
+        ].join('\n') :
+          '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Замысел · Проверка МОСТа</title>'+
+          '<main><h1>Проверка чтения МОСТа</h1><p>Публичная страница проверки веб-доступа. Она не подключает ассистента к проекту и не выдаёт код доступа.</p>'+
+          '<p>Идентификатор ответа сервера: '+meta.traceId+'</p></main></html>';
+        meta.op=robots?'web.robots':'most.check';
+        response=new Response(request.method==='HEAD'?null:content,{headers:{...SECURITY,
+          'Content-Type':(robots?'text/plain':'text/html')+'; charset=utf-8',
+          'Cache-Control':robots?'public, max-age=300':'no-store'}});
+      }
       else if (path === '/health') response = Response.json({ ok: true });
       else if (path === '/ready') response = await ready();
       else {
