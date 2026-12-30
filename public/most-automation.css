@@ -1,0 +1,19 @@
+.mostAutomation {
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  margin:16px 0;
+  text-align:left;
+  font-size:14px;
+  line-height:1.45;
+  cursor:pointer;
+}
+.mostAutomation input[type=checkbox] {
+  flex:0 0 18px;
+  width:18px;
+  height:18px;
+  min-height:0;
+  padding:0;
+  margin:2px 0;
+  accent-color:currentColor;
+}

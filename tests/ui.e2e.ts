@@ -444,6 +444,7 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     });
     await page.click('.welcome .action');
     await page.waitForSelector('.mostCode');
+    assert.equal(await page.locator('.welcome input[type=checkbox]').count(), 0);
     const prompt = await page.evaluate(() => navigator.clipboard.readText());
     const link = new URL(prompt.match(/https?:\/\/\S+/)![0]);
     assert.equal(link.origin, w.origin);
@@ -512,10 +513,18 @@ test('MOST: guest pairs a separate browser, edits tasks, adds decisions and disc
     await agent.waitForSelector('article:has-text("Подготовить демо")');
     assert.equal(await agent.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.click('#access summary');
+    assert.equal(await page.locator('#access input[type=checkbox]').count(), 0);
     page.once('dialog', (d) => d.accept());
     await page.click('#revoke');
     await agent.waitForSelector('button:text-is("Получить код")');
     assert.equal(await agent.locator('article').count(), 0);
+    await page.goto(url + '?automation=1#access');
+    const automation = page.locator('#access input[type=checkbox]');
+    await automation.waitFor();
+    assert.equal(await automation.isChecked(), false);
+    await page.goto(url + '#access');
+    await page.locator('#approve input').waitFor();
+    assert.equal(await automation.count(), 0);
     await Promise.all([anna.context.close(), guest.context.close(), remote.context.close()]);
   } finally {
     await w.stop();
@@ -565,6 +574,7 @@ test('Desktop invitation, MCP picker and direct pairing', async () => {
     await pause(1100);
     await page.click('.welcome .action');
     await page.waitForSelector('.mostCode');
+    assert.equal(await page.locator('.welcome input[type=checkbox]').count(), 0);
     const prompt:string = await page.evaluate(()=>(window as any).promptText);
     const link = new URL(prompt.match(/https?:\/\/\S+/)![0]);
     const links = prompt.match(/https?:\/\/\S+/g)!;

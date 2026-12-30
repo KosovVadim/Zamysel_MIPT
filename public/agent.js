@@ -35,15 +35,19 @@ $('#copy').onclick = async () => {
 };
 let approval = 0;
 const manualCode=$('#approve input');
-const automation=automationOption();
-$('#approve').before(automation.label);
+// The dedicated address only shows the choice. Consent still requires checking the box.
+const automation = new URLSearchParams(location.search).get('automation') === '1' ? automationOption() : null;
+if (automation) {
+  document.head.append(h('link', { rel:'stylesheet', href:'/most-automation.css' }));
+  $('#approve').before(automation.label);
+}
 manualCode.className='mostCode';
 $('#approve').prepend(codeRow(manualCode));
 $('#approve').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const {pairingId} = await mostDevice(id, 'approve', manualCode.value, automation.input.checked);
-    automation.input.checked=false;
+    const {pairingId} = await mostDevice(id, 'approve', manualCode.value, automation?.input.checked ?? false);
+    if (automation) automation.input.checked = false;
     const current = ++approval;
     e.target.reset();
     manualCode.dispatchEvent(new Event("input"));
