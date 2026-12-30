@@ -27,6 +27,23 @@ test('Каждый переход ссылается на исходник, об
   assert.ok(!('sources' in graph));
 });
 
+test('MCP и МОСТ используют один каталог с отдельными обработчиками инструментов', () => {
+  const calls = (from: string, to: string) => graph.edges.some(e => e.kind === 'call' && e.from === from && e.to === to);
+  for (const adapter of ['createMcp', 'mostCatalog']) assert.ok(calls(adapter, 'projectTools'), adapter);
+  const handlers = {
+    projects: 'Graph.manifest', query: 'nodeContext', mutate: 'Graph.mutate',
+    sync: 'Graph.sync', members: 'Access.members', files: 'Files.read',
+  };
+  for (const [name, target] of Object.entries(handlers)) {
+    const id = 'MCP ' + name;
+    const tool = graph.nodes.find(n => n.id === id);
+    assert.equal(tool?.kind, 'mcp', id);
+    assert.equal(tool?.file, 'src/project-tools.ts', id);
+    assert.ok(calls('projectTools', id), id);
+    assert.ok(calls(id, target), target);
+  }
+});
+
 test('Для link и patch найдены разные вызовы #save, а у about есть правило схемы', () => {
   const get = (id: string) => graph.scenarios.find(s => s.id === id)!;
   const link = get('link');

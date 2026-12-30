@@ -26,12 +26,12 @@ export const textFile=z.strictObject({
 export const payload=z.union([draft,textFile,z.array(draft).min(1).max(LIMITS.batch)]);
 const input=z.strictObject({action:z.enum(['preview','save']),draft:payload});
 const automatic=z.strictObject({requestId:z.string().trim().min(1).max(100),draft:payload});
-const invalid = () => new Fault(422,'VALIDATION','Проверьте поля черновика и версию карточки.');
+const invalidDraft = () => new Fault(422,'VALIDATION','Проверьте поля черновика и версию карточки.');
 
 export async function mostDraft(app: App, project: string, session: string | undefined, pairing: string, body: unknown, _trace: string) {
   const userId = await app.access.sessionUser(session);
   const parsed = input.safeParse(body);
-  if (!parsed.success || !z.uuid().safeParse(pairing).success) throw invalid();
+  if (!parsed.success || !z.uuid().safeParse(pairing).success) throw invalidDraft();
   const {action, draft:d} = parsed.data;
   return applyPayload(app,project,userId,pairing,d,action==='preview',sha(session!));
 }
@@ -40,7 +40,7 @@ export async function mostDraft(app: App, project: string, session: string | und
 // alone is never accepted at the HTTP boundary.
 export async function automate(app:App,project:string,userId:string,pairing:string,body:unknown) {
   const parsed=automatic.safeParse(body);
-  if(!parsed.success) throw invalid();
+  if(!parsed.success) throw invalidDraft();
   return applyPayload(app,project,userId,pairing,parsed.data.draft,false,null,parsed.data.requestId);
 }
 
@@ -91,7 +91,7 @@ async function applyPayload(app:App,project:string,userId:string,pairing:string,
     if(item.id && targets.has(item.id)) throw new Fault(422,'VALIDATION','Объедините правки одной карточки.');
     if(item.id) targets.add(item.id);
     const current=item.id ? await app.graph.get(ctx,project,item.id) : undefined;
-    if(current && current.type!==item.type) throw invalid();
+    if(current && current.type!==item.type) throw invalidDraft();
     if(preview && current && current.version!==Number(item.version))
       throw new Fault(409,'CONFLICT','Карточка изменилась. Запросите новый черновик.');
     items.push({type:item.type,current:current?.title,version:item.version,change:edits[i].change});
@@ -107,13 +107,13 @@ async function applyPayload(app:App,project:string,userId:string,pairing:string,
 
 export function draftOperation(d: z.infer<typeof draft>, pairing: string) {
   const {type,id,version,title,text,...fields} = d;
-  if (!!id !== !!version || (!id && !title) || (type==='note' && Object.keys(fields).length)) throw invalid();
+  if (!!id !== !!version || (!id && !title) || (type==='note' && Object.keys(fields).length)) throw invalidDraft();
   const values = {...fields,...(text ? {[type==='note'?'body':'description']:text} : {})};
-  if (!title && !Object.keys(values).length) throw invalid();
+  if (!title && !Object.keys(values).length) throw invalidDraft();
   const change = {...(title ? {title} : {}), fields:values};
   const requestId = sha(JSON.stringify(['most-draft',pairing,d]));
   const op = operation.safeParse(id ? {requestId,op:'patch',objectId:id,baseVersion:Number(version),patch:change}
     : {requestId,op:'create',object:{type,...change}});
-  if (!op.success) throw invalid();
+  if (!op.success) throw invalidDraft();
   return {change,op:op.data};
 }
