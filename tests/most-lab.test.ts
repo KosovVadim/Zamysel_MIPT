@@ -58,13 +58,42 @@ test('MOST lab: GET-only member, receipt, preview, conflict and revocation',asyn
   assert.ok(job.jobId,JSON.stringify(job));
   assert.equal((await fetch(queuedLink)).status,409);
   assert.equal((await (await fetch(enqueue)).json()).jobId,job.jobId);
+  const repeated=await (await prepare({title:'Из очереди',type:'note'})).json();
+  const replay=await (await fetch(url+'?action=enqueue&ticket='+repeated.ticket)).json();
+  assert.equal(replay.jobId,job.jobId);
+  assert.equal((await fetch(url+'?action=commit&ticket='+repeated.ticket)).status,409);
+  let current=job;
   let state=job.state;
   for(let i=0;i<60 && state==='queued';i++) {
     await new Promise(resolve=>setTimeout(resolve,100));
-    state=(await (await fetch(url+'?action=job&jobId='+job.jobId)).json()).state;
+    const next=new URL(current.nextUrl);
+    assert.equal(next.pathname,new URL(url).pathname);
+    assert.equal(next.searchParams.get('action'),'job');
+    const previous=current.nextUrl;
+    current=await (await fetch(url+next.search)).json();
+    assert.notEqual(current.nextUrl,previous);
+    state=current.state;
   }
   assert.equal(state,'done');
+  assert.equal(new URL(current.nextUrl).searchParams.get('action'),'read');
+  assert.equal((await fetch(enqueue)).status,200);
   assert.equal((await read()).items.filter((o:any)=>o.title==='Из очереди').length,1);
+  const queue=async(fields:Record<string,string>)=>{
+    const link=(await commit(fields)).replace('action=commit','action=enqueue');
+    let result=await (await fetch(link)).json();
+    for(let i=0;i<60 && result.state==='queued';i++){
+      await new Promise(resolve=>setTimeout(resolve,100));
+      result=await (await fetch(url+new URL(result.nextUrl).search)).json();
+    }
+    assert.equal(result.state,'done',JSON.stringify(result));
+    return (await (await fetch(url+new URL(result.nextUrl).search)).json()).items;
+  };
+  const title='Проверить МОСТ & + #';
+  const created=(await queue({type:'task',title,text:'Привет, мир'})).find((o:any)=>o.title===title);
+  assert.ok(created?.id && created.version);
+  const updated=(await queue({type:'task',id:created.id,version:String(created.version),status:'done'})).find((o:any)=>o.id===created.id);
+  assert.equal(updated.fields.status,'done');
+  assert.equal(updated.version,created.version+1);
   const pending=await commit({...note,title:'Отозвано'});
   await lab.remove();
   assert.equal((await fetch(pending)).status,404);
