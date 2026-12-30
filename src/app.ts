@@ -359,6 +359,12 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         '<!doctype html><html lang="ru"><meta charset="utf-8"><title>МОСТ</title><main>'+body+'</main></html>', {status,headers});
       if (request.method === 'HEAD') return page('');
       if (request.method !== 'GET') return page('Только чтение.',405);
+      // Some web readers discard short HTML. Keep the same authorization and private headers.
+      const agentJSON=url.searchParams.get('format')==='json';
+      const jsonPage=(data:unknown)=>{
+        headers.set('Content-Type','application/json; charset=utf-8');
+        return Response.json(data,{headers});
+      };
       const codeOnly = url.searchParams.has('connect');
       const readOnly = url.searchParams.has('project');
       const nonce = url.searchParams.get('connect') ?? url.searchParams.get('project') ?? url.searchParams.get('access');
@@ -370,6 +376,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         const response = await device(app,id,undefined,{action:'pair'},new Headers(),value=>{key=value;});
         const data = await response.json() as {code:string};
         const href = origin+path+'?grant='+encodeURIComponent(key);
+        if(agentJSON) return jsonPage({state:'waiting',code:data.code,expiresIn:300,
+          instructions:'Покажи только код. Дождись подтверждения. Затем открой nextUrl напрямую. Не публикуй адрес и не отправляй его в поисковую строку.',
+          nextUrl:href+'&format=json'});
         return page('<h1>Код подключения: '+escape(data.code)+'</h1><p>Покажи только код. Он действует 5 минут. Дождись подтверждения от пользователя. Не обновляй эту страницу.</p><p>После подтверждения перейди по ссылке «Открыть проект» ниже. Не отправляй адрес в поисковую строку и не показывай его пользователю.</p><a href="'+escape(href)+'">Открыть проект</a><p>URL для агента: <code>'+escape(href)+'</code></p>');
       }
       if (mode !== 'read') return page('Неизвестный режим.',400);
@@ -405,6 +414,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         }
         if (pending && codeOnly) {
           meta.op='most.html.code';
+          if(agentJSON) return jsonPage({state:'waiting',code:credentials.code,instructions:'Покажи только код. После подтверждения открой вторую ссылку.'});
           return page('<h1>Код подключения: '+credentials.code+'</h1><p>Покажи только код. Дождись подтверждения и открой вторую ссылку из сообщения пользователя.</p>');
         }
         if (codeOnly) return page('Код уже использован или истёк. После подтверждения открой вторую ссылку.',410);
@@ -478,6 +488,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         : '';
       const transport=(user.automation || user.expanded ? '<p>Чтение файлов: action=file, id и page от 1.</p>' : '')+
         (user.automation && nonce ? '<p>Для клиента с HTTP разрешена запись без подтверждения по запросу пользователя. POST на этот же путь с единственным параметром ?action=save. Заголовок Most-Project — значение project из исходного URL. JSON: {"requestId":"новый уникальный ключ","draft":объект или массив правок}. При повторе сохраните ключ и тело. Проверьте ok. Для отложенной обработки задач и заметок отправьте такое же тело на ?action=enqueue вместо save. Сохраните jobId. Проверьте action=job и jobId на странице чтения. Только done означает успех. Для отмены ожидающего поручения POST ?action=cancel с jobId в JSON. Если доступен только просмотр ссылок, используйте черновик.</p>' : '');
+      if(agentJSON) return jsonPage({state:'ready',action,result:data.result,nextPage:next??null});
       return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history','tools'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav>'+resume+transport+guide+'<p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
     }
     if (path.endsWith('/device')) {

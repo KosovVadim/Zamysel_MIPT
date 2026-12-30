@@ -508,6 +508,17 @@ test('MOST HTML: cookie-free pairing, approval, read scope and revocation', asyn
     {requestId:'html-note',op:'create',object:{type:'note',title:'Привет, мир',fields:{body:'Проверка'}}},
     {requestId:'html-task',op:'create',object:{type:'task',title:'Сдать проект',fields:{status:'todo'}}}
   ]});
+  const rawPair=await anon.raw('GET',path+'?html=pair&format=json');
+  assert.match(rawPair.headers.get('content-type')!,/application\/json/);
+  assert.match(rawPair.headers.get('cache-control')!,/no-store/);
+  assert.match(rawPair.headers.get('x-robots-tag')!,/noindex/);
+  const pending=await rawPair.json();
+  assert.match(pending.code,/^\d{8}$/);
+  assert.equal((await fetch(pending.nextUrl)).status,401);
+  assert.equal((await owner.raw('POST',path+'/device',{action:'approve',code:pending.code})).status,200);
+  const ready=await (await fetch(pending.nextUrl)).json();
+  assert.equal(ready.state,'ready');
+  assert.match(JSON.stringify(ready.result),/Привет, мир/);
   const pair = await anon.raw('GET',path+'?html=pair&nonce='+randomUUID());
   assert.equal(pair.status,200);
   assert.match(pair.headers.get('content-type')!,/text\/html/);
