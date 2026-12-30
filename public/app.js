@@ -77,9 +77,9 @@ function mount(layer, depth) {
   (layer.first ?? layer.el?.querySelector('h1, h2'))?.focus({ preventScroll: true });
   return layer;
 }
-function open(layer, path = location.hash) {
+function open(layer, path = location.hash, state = {}) {
   const depth = here() + 1;
-  history.pushState({ depth }, '', path || '#/');
+  history.pushState({ ...state, depth }, '', path || '#/');
   return mount(layer, depth);
 }
 function drop(layer) {
@@ -115,7 +115,7 @@ addEventListener('popstate', (e) => {
     const d = top().depth + 1;
     while (stack.length > 1) drop(stack.pop());
     history.replaceState({ depth: d }, '');
-    route(d);
+    route(d, true);
     return;
   } // адрес введён вручную
   while (stack.length > 1 && top().depth > depth) drop(stack.pop());
@@ -174,7 +174,8 @@ function sheet(title, body, o = {}) {
     if (dy > 65 && top()?.el === el) back();
     else fly(panel, [{ translate: '0 ' + Math.max(0, dy) + 'px' }, { translate: 'none' }]);
   });
-  return Object.assign(open({ el, sheet: true, escape: true, ...o }), { box });
+  const layer = { el, sheet: true, escape: true, ...o };
+  return Object.assign(o.depth ? mount(layer, o.depth) : open(layer, o.path), { box });
 }
 const confirmSheet = (title, text, action, run) => {
   const error = h('p', { class: 'error', role: 'alert' });
@@ -1085,7 +1086,7 @@ function dock(main, p) {
   );
   return bar;
 }
-function openProject(id, depth, onboard = false, railPosition = null) {
+function openProject(id, depth, onboard = false, railPosition = null, section) {
   const switching = railPosition !== null;
   const p = project(id);
   let body = h("div");
@@ -1113,6 +1114,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
   let view,
     state = [];
   const people = { id: 'people', title: 'Люди', types: [] };
+  const memory = { id: 'memory', title: 'Память проекта', types: ['shared_context', 'node'] };
   const chat = () => location.assign('/infobot.html');
   function actions() {
     if (!view) return;
@@ -1217,8 +1219,12 @@ function openProject(id, depth, onboard = false, railPosition = null) {
       ),
     );
     const animateTab = !switching || !!view;
+    // Прямые ссылки не заменяют последнюю вкладку обычного проекта.
+    if (idx >= 0) {
+      if (view === memory || view?.id === 'nodes') history.replaceState(history.state, '', '#/p/' + id);
+      localStorage.setItem('view:' + id, v.id);
+    }
     view = v;
-    localStorage.setItem('view:' + id, v.id);
     state = [];
     scroll.scrollTop = 0;
     body = h("div");
@@ -1236,12 +1242,13 @@ function openProject(id, depth, onboard = false, railPosition = null) {
       mode: 'list',
       projectId: id,
       limit,
-      ...(view.id === 'wiki' ? { filters: { types: view.types } } : { view: view.id }),
+      ...(view.id === 'wiki' || view === memory ? { filters: { types: view.types } } : { view: view.id }),
       ...(cursor ? { cursor } : {}),
     });
   async function show() {
     const asked = view;
     if (asked === people) return p.showPeople();
+    if (asked.id === 'nodes') return nodePanel(p).render(body);
     try {
       const next = await Promise.all(
         (await parts()).map(async (part, i) => ({
@@ -1294,7 +1301,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     const focused = document.activeElement?.getAttribute?.('href');
     const total = state.reduce((n, s) => n + s.items.length, 0),
       partial = state.some((s) => s.nextCursor),
-      create = view.types.filter((t) => t !== 'skill');
+      create = view === memory ? ['shared_context'] : view.types.filter((t) => t !== 'skill');
     const bar = h(
       'div',
       { class: 'toolbar' },
@@ -1328,7 +1335,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         'div',
         { class: 'column records' },
         bar,
-        total ? groups : notice('Здесь пока пусто', view.id === 'wiki' ? 'Добавьте заметку или файл' : 'Добавьте первую задачу'),
+        total ? groups : notice('Здесь пока пусто', view === memory ? 'Добавьте запись в общий контекст' : view.id === 'wiki' ? 'Добавьте заметку или файл' : 'Добавьте первую задачу'),
         more(state[0]),
       ),
     );
@@ -1345,7 +1352,8 @@ function openProject(id, depth, onboard = false, railPosition = null) {
         wiki = views.find((v) => v.id === 'wiki');
       wiki.types = [...new Set(views.filter((v) => ['wiki', 'startups', 'experts'].includes(v.id)).flatMap((v) => v.types))];
       const saved = localStorage.getItem('view:' + id);
-      choose(['wiki', 'tasks'].includes(saved) ? views.find((v) => v.id === saved) : people);
+      const direct = section === 'memory' ? memory : section === 'nodes' && views.find(v => v.id === 'nodes');
+      choose(direct || (['wiki', 'tasks'].includes(saved) ? views.find((v) => v.id === saved) : people));
     } catch (e) {
       if (e.code !== 'GONE') body.replaceChildren(h('div', { class: 'column' }, failure(e, start)));
     }
@@ -1354,7 +1362,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     el,
     project: p,
     onChanges: (changed) => {
-      if (view && (!changed || [...changed.values()].some((c) => view.types.includes(c.type)))) return show();
+      if (view && (view.id === 'nodes' || !changed || [...changed.values()].some((c) => view.types.includes(c.type)))) return show();
     },
     onClose: () => {
       p.fleet?.cancel();
@@ -1363,7 +1371,7 @@ function openProject(id, depth, onboard = false, railPosition = null) {
     },
   };
   if (depth) mount(layer, depth);
-  else open(layer, `#/p/${id}`);
+  else open(layer, `#/p/${id}` + (section ? '/' + section : ''));
   if (switching) {
     el.querySelector('.projectList').scrollTop = railPosition;
     for (const part of el.querySelectorAll(':scope > .dock, :scope > .middle, .cap h1, .cap .orb:last-child svg')) {
@@ -1605,9 +1613,9 @@ function activity(p, o) {
 }
 
 // ---------- Карточка: одна для всех типов, поля берутся из схемы ----------
-function showGraph(p, initialId) {
+function showGraph(p, initialId, depth) {
   const content = h('div', { class: 'graph-content' }, skeleton());
-  const layer = sheet('Граф знаний', content, { project: p });
+  const layer = sheet('Граф знаний', content, { project: p, depth, path: initialId ? undefined : '#/p/' + p.id + '/graph' });
   layer.box.parentElement.classList.add('knowledge-sheet');
   const base = '/projects/' + p.id;
   const open = target => openObject(p, target);
@@ -1615,6 +1623,8 @@ function showGraph(p, initialId) {
   async function draw() {
     const request = ++revision;
     try {
+      await load(p);
+      if (request !== revision) return;
       const [{ items }, object] = await Promise.all([
         call(p, 'GET', base + '/graph'),
         initialId && call(p, 'GET', base + '/objects/' + initialId),
@@ -1986,7 +1996,12 @@ function openObject(p, id, depth) {
     },
   };
   if (depth) mount(layer, depth);
-  else open(layer, `#/p/${p.id}/o/${id}`);
+  else {
+    // После перезагрузки карточки восстанавливаем именно тот раздел, откуда её открыли.
+    const from = projectRoute.exec(location.hash);
+    const section = from?.[1] === p.id && from[3];
+    open(layer, `#/p/${p.id}/o/${id}`, section ? { section } : {});
+  }
   show();
 }
 function source(s) {
@@ -2629,22 +2644,22 @@ async function whoami() {
 }
 
 // ---------- Запуск и адреса ----------
-function route(depth) {
-  const m = /^#\/p\/([\w-]+)(?:\/o\/([\w-]+))?$/.exec(location.hash);
+const projectRoute = /^#\/p\/([\w-]+)(?:\/o\/([\w-]+)|\/(nodes|memory|graph))?$/;
+function route(depth, entered = false) {
+  const m = projectRoute.exec(location.hash);
   if (!m) return;
   const [, projectId, objectId] = m;
-  if (depth) {
-    // перезагрузка: записи истории уже есть, слои встают на свои места
-    if (!objectId) openProject(projectId, depth);
-    else {
-      if (depth > 1) openProject(projectId, depth - 1);
-      openObject(project(projectId), objectId, depth);
-    }
-  } else {
-    history.replaceState({ depth: 0 }, '', '#/');
-    openProject(projectId);
-    if (objectId) openObject(project(projectId), objectId);
-  }
+  const section = objectId ? history.state?.section : m[3];
+  if (!depth) history.replaceState({ depth: 0 }, '', '#/');
+  const roomDepth = objectId && depth ? depth - 1 : depth;
+  if (section === 'graph') {
+    // Ссылка ведёт в диалог поверх проекта. При перезагрузке обе записи уже есть.
+    const restore = !entered && roomDepth > 1;
+    if (depth && !restore) history.replaceState({ depth }, '', '#/p/' + projectId);
+    openProject(projectId, restore ? roomDepth - 1 : roomDepth);
+    showGraph(project(projectId), undefined, restore ? roomDepth : undefined);
+  } else if (!depth || roomDepth) openProject(projectId, roomDepth, false, null, section);
+  if (objectId) openObject(project(projectId), objectId, depth);
 }
 async function boot() {
   const invite = /^#invite=([\w-]+)$/.exec(location.hash)?.[1],
@@ -2657,7 +2672,8 @@ async function boot() {
   if (sessionStorage.getItem('invite')) return inviteGate(sessionStorage.getItem('invite'));
   try {
     const params = new URLSearchParams(location.search);
-    const direct = demoGuestAccess && !params.has('login') && !params.has('signin_error');
+    const section = projectRoute.exec(location.hash)?.[3];
+    const direct = demoGuestAccess && !section && !params.has('login') && params.get('signup') !== '1' && !params.has('signin_error');
     me = direct ? await guestSession() : await whoami();
   } catch (e) {
     return gate('Не удалось открыть «Замысел»', h('p', {}, e.message), h('button', { type: 'button', class: 'btn', onclick: boot }, 'Повторить'));

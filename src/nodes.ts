@@ -187,7 +187,8 @@ export function matchesKeyword(word: string, text: string) {
   return literal && new RegExp(`(?:^|[^\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, 'u').test(text);
 }
 
-export async function dispatch(tx: Sql, task: Row, links: Assignment[], target: string | null) {
+export async function dispatch(tx: Sql, task: Row, links: Assignment[], target: string | null,
+  bot?: { nodeId: string; required: boolean }) {
   const keep = links.filter(l => l.relation !== 'routed_to');
   if (target === null) return { links: keep, reason: 'Назначение снято' };
   const nodes = await tx.query<{ id: string; keywords: string[] | null }>(`
@@ -198,7 +199,10 @@ export async function dispatch(tx: Sql, task: Row, links: Assignment[], target: 
   const text = [task.title, task.fields.description].join(' ').toLowerCase().replace(/\s+/g, ' ');
   let best: { id: string; score: number; reason: string } | undefined;
   for (const n of nodes) {
+    // У Инфобота своя очередь запросов и индексации. Обычный worker её не читает.
+    if (bot && (n.id === bot.nodeId) !== bot.required) continue;
     if (target !== 'auto') { best = { id: n.id, score: 0, reason: 'Выбрана вручную' }; break; }
+    if (bot?.required) { best = { id: n.id, score: 0, reason: 'Задание Инфобота' }; break; }
     const keys = [...new Set((n.keywords ?? []).map(k => k.trim().toLowerCase().replace(/\s+/g,' ')).filter(Boolean))];
     const hits = keys.filter(k => matchesKeyword(k, text));
     if (keys.length && !hits.length) continue;

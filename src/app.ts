@@ -13,7 +13,7 @@ import { endpoints, Fault, LIMITS, notFound, type Endpoint, type EndpointKey } f
 import type { Database } from './db.ts';
 import type { Embedder } from './embeddings.ts';
 import { Files } from './files.ts';
-import { chat, chatScope, infobotConfig } from './infobot.ts';
+import { chat, infobotConfig } from './infobot.ts';
 import { Graph } from './graph.ts';
 import { createMcp } from './mcp.ts';
 import { nodeList, queue, nodeContext, heartbeat, nodeStatus } from './nodes.ts';
@@ -33,7 +33,8 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
   const cookieValue = (name: string, value: string | null, maxAge: number, sameSite: 'Strict' | 'Lax') =>
     `${name}=${value ?? ''}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${value ? maxAge : 0}${secure ? '; Secure' : ''}`;
   const sessionCookie = (value: string | null) => cookieValue(cookieName, value, LIMITS.sessionDays * 86_400, 'Strict');
-  const access = new Access(o.db, origin, o.secret), graph = new Graph(o.db), search = new Search(o.db, o.embedder), oauth = new OAuth(o.db, access, origin);
+  const bot = infobotConfig();
+  const access = new Access(o.db, origin, o.secret), graph = new Graph(o.db, bot), search = new Search(o.db, o.embedder), oauth = new OAuth(o.db, access, origin);
   const events = deadlineEvents(o.db,o.secret,o.eventSender);
   const social = new SocialSignIn(o.db, access, origin, o.socialSignIn ?? {}, o.providerFetch);
   const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
@@ -49,7 +50,6 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     rate('heartbeat:' + ctx.userId, 120, 60);
     return heartbeat(o.db,ctx,projectId,nodeId,signal);
   }
-  const bot = infobotConfig();
   const handlers: Record<EndpointKey, (c: Call) => Promise<unknown>> = {
     'GET /auth/providers': async () => ({ providers: social.enabled() }),
     'POST /auth/signup': async ({ b, ip, setCookie }) => {
@@ -68,10 +68,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /projects/{projectId}/revoke-shared': c => access.revokeShared(c.ctx,c.p.projectId),
     'GET /projects': c => access.listProjects(c.ctx.userId, c.q.cursor, c.q.limit),
     'POST /projects': c => createProject(c.ctx, c.b),
-    'GET /projects/{projectId}/manifest': async c => {
-      const m = await graph.manifest(c.ctx, c.p.projectId);
-      return m.projectId === bot.projectId ? { ...m, infobotNodeId: bot.nodeId } : m;
-    },
+    'GET /projects/{projectId}/manifest': c => graph.manifest(c.ctx, c.p.projectId),
     'GET /projects/{projectId}/graph': c => graph.map(c.ctx, c.p.projectId),
     'GET /projects/{projectId}/schema/{type}': c => graph.schema(c.ctx, c.p.projectId, c.p.type),
     'PUT /projects/{projectId}/schema/{type}': c => graph.extendSchema(c.ctx, c.p.projectId, c.p.type, c.b),
@@ -88,12 +85,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /projects/{projectId}/nodes/{id}/heartbeat': c => reportNode(c.ctx,c.p.projectId,c.p.id,c.b),
     'GET /projects/{projectId}/queue': c => queue(o.db, c.ctx, c.p.projectId, c.q),
     'GET /projects/{projectId}/nodes/{id}/context': c => nodeContext(o.db, c.ctx, c.p.projectId, c.p.id, c.q),
-    'GET /projects/{projectId}/objects/{id}': async c => {
-      const item = await graph.get(c.ctx, c.p.projectId, c.p.id);
-      if (item.projectId === bot.projectId && item.type === 'task' && item.fields.description === 'Инфобот · RAG')
-        return { ...item, chatScope: await chatScope(o.db,item.id) };
-      return item;
-    },
+    'GET /projects/{projectId}/objects/{id}': c => graph.get(c.ctx, c.p.projectId, c.p.id),
     'POST /projects/{projectId}/mutations': c => graph.mutate(c.ctx, c.p.projectId, c.b.operations, c.traceId),
     'POST /projects/{projectId}/sync': c => graph.sync(c.ctx, c.p.projectId, c.b.cursor, c.b.filters, c.b.limit),
     'GET /projects/{projectId}/activity': c => graph.activity(c.ctx, c.p.projectId, c.q.cursor, c.q.objectId, c.q.limit),

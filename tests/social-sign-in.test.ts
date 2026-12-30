@@ -96,6 +96,13 @@ test('GitHub and Google sign-in create isolated accounts and reject replay and f
   const projects = await app.fetch(new Request(`${origin}/api/v1/projects`, { headers: { Cookie: cookie } }));
   assert.deepEqual((await projects.json()).items, []);
   assert.equal((await me(await (await start('github', 'github-return')).finish())).user.id, user.id);
+  for (const suffix of ['nodes', 'memory', 'graph']) {
+    const path = '/#/p/' + local.id + '/' + suffix;
+    assert.equal((await (await start('github', suffix, path)).finish()).headers.get('location'), path);
+  }
+  const most = '/?most=' + local.id;
+  assert.equal((await (await start('github', 'most', most + '&login=1')).finish()).headers.get('location'), most);
+  assert.equal((await (await start('github', 'other', '/#/p/' + local.id + '/other')).finish()).headers.get('location'), '/');
   await assert.rejects(app.access.login(user.login, 'local-test-password'), { status: 401 });
   assert.equal((await app.access.login(local.login, 'local-test-password')).id, local.id);
 

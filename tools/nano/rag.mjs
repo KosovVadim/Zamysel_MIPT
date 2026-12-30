@@ -94,18 +94,20 @@ function capacity({count,reserve},chunks) {
     }
   }
   const facts = reserve?[minutes,rate,margin]:[minutes,rate]
-  const selected = [...new Set(facts.flatMap(map=>[...map.values()]))].slice(0,4)
-  if (facts.some(map=>map.size>1))
-    return {selected,answer:'В материалах расходятся параметры архива. Уточните, какие правила использовать.'}
+  const conflicts = facts.filter(map=>map.size>1)
+  const evidence = conflicts.length ? conflicts : facts
+  const selected = [...new Set(evidence.flatMap(map=>[...map.values()]))].slice(0,4)
+  const citations = selected.map((_,i)=>'['+(i+1)+']').join(' ')
+  if (conflicts.length)
+    return {selected,answer:'В материалах расходятся параметры архива '+citations+'. Уточните, какие правила использовать.'}
   if (!minutes.size || !rate.size || (reserve && !margin.size) || minutes.has(0) || rate.has(0))
-    return {selected,answer:'Для расчёта не хватает данных. Укажите длительность одной записи в минутах и объём в ГБ за час'+(reserve?' и процент резерва.':'.')}
+    return {selected:[],answer:'Для расчёта не хватает данных. Укажите длительность одной записи в минутах и объём в ГБ за час'+(reserve?' и процент резерва.':'.')}
   const [[m],[gb],[percent]] = [minutes,rate,margin].map(map=>[...map.keys()])
   const raw = count*m*gb/60
   // Alpine's minimal runtime has no ICU locale data.
   const fmt = n=>String(Number(n.toFixed(4))).replace('.',',')
   const result = Math.ceil(Number((raw*(100+(percent||0))/100).toFixed(8)))
-  if (!Number.isSafeInteger(result) || !result) return {selected,answer:'Проверьте значения длительности, объёма и резерва в источниках.'}
-  const citations = selected.map((_,i)=>'['+(i+1)+']').join(' ')
+  if (!Number.isSafeInteger(result) || !result) return {selected:[],answer:'Проверьте значения длительности, объёма и резерва в источниках.'}
   const formula = count+' × '+m+' мин × '+fmt(gb)+' ГБ/ч ÷ 60 = '+fmt(raw)+' ГБ.'
   return {selected, mode:'calculation',answer:formula+(reserve?' С резервом '+percent+'% нужно '+fmt(result)+' ГБ.':'')+' '+citations}
 }
@@ -140,16 +142,13 @@ async function extract(request,question,prior,ranked,clauses) {
   }
   for (const {parts} of groups) for (const row of parts) add(row)
   options.sort((a,b)=>a.source-b.source)
-  // The model sees strongest matches first. Readers see the original ordering in the citation.
-  const selected=groups.map(({c},i)=>({...c,body:options.filter(r=>r.source===i)
-    .sort((a,b)=>a.index-b.index).map(r=>r.text).join('\n')}))
-  if (!options.length) return {selected,answer:noEvidence}
+  if (!options.length) return {selected:[],answer:noEvidence}
   messages[1].content = prompt(options)
   const response = await request(18311,'chat/completions',{messages,max_tokens:32,temperature:0,stream:false})
   const model = 'Qwen2.5 · 1.5B'
   const reply = response.choices[0].message.content.trim()
   const ids = /^\d{1,2}(?:\s*[,;]\s*\d{1,2})*\.?$/u.test(reply) ? reply.match(/\d+/g).map(Number) : []
-  if (!ids.length || ids.some(n=>n<1 || n>options.length)) return {model,selected,answer:noEvidence}
+  if (!ids.length || ids.some(n=>n<1 || n>options.length)) return {model,selected:[],answer:noEvidence}
   const chosen = new Set(ids.map(n=>options[n-1]))
   // Only replace the model selection when each topic has a direct match.
   // Prefer its choice when several sentences share the same terms.
@@ -176,7 +175,10 @@ async function extract(request,question,prior,ranked,clauses) {
   // or return phrases from the same document more than once.
   const cited = [...new Set([...chosen].map(row=>row.source))].sort((a,b)=>a-b)
   const answer = [...chosen].map(r=>r.text+' ['+(cited.indexOf(r.source)+1)+']').join('\n')
-  return {model,selected:cited.map(i=>selected[i]),answer,mode:'extract'}
+  // The model sees strongest matches first. Readers see the original ordering in the citation.
+  const selected=cited.map(i=>({...groups[i].c,body:options.filter(r=>r.source===i)
+    .sort((a,b)=>a.index-b.index).map(r=>r.text).join('\n')}))
+  return {model,selected,answer,mode:'extract'}
 }
 
 export function createMemory(db, request=model) {
@@ -236,7 +238,7 @@ export function createMemory(db, request=model) {
     const prior=previous?.question?.trim().slice(0,300)
     const preferred=new Set(prior?previous.sourceIds:[])
     const all=docs.flatMap(passages)
-    const fingerprint=digest(['nano-rag-v5',question,focused,previous?.id,prior,[...preferred],all.map(c=>[c.hash,c.title,c.part])])
+    const fingerprint=digest(['nano-rag-v6',question,focused,previous?.id,prior,[...preferred],all.map(c=>[c.hash,c.title,c.part])])
     const hit=db.prepare('SELECT report FROM answers JOIN answer_keys USING(id) WHERE id=? AND fingerprint=?').get(id,fingerprint)
     if (hit) return hit.report
     const keys=terms(question), history=terms(prior||'')

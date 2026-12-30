@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chat, chatScope, infobotConfig } from '../src/infobot.ts';
 import { sha } from '../src/access.ts';
+import { Graph } from '../src/graph.ts';
 import { setup } from './helpers.ts';
 
 test('Чат Nano: доступ, повтор отправки, выдача полной карточки и отзыв ссылки',async()=>{
@@ -100,4 +101,44 @@ test('Настройка чата не допускает частичную п�
   assert.throws(()=>infobotConfig({INFOBOT_NODE_ID:nodeId}),/вместе/);
   assert.throws(()=>infobotConfig({INFOBOT_GUEST_HASH:'token'}),/SHA-256/);
   assert.deepEqual(infobotConfig({INFOBOT_NODE_ID:nodeId,INFOBOT_PROJECT_ID:projectId.toUpperCase()}),{projectId,nodeId});
+});
+
+test('Отдельная очередь Инфобота и исходный материал вопроса сохраняются для всех клиентов', async t => {
+  const h = await setup();
+  t.after(h.close);
+  const { db, anna, boris, projectId } = h;
+  const nodeId = (await h.create(anna, 'node', 'Nano')).objectId;
+  const graph = new Graph(db, { projectId, nodeId });
+  const mcp = { ...boris, channel: 'mcp' as const };
+  assert.equal((await graph.manifest(mcp, projectId)).infobotNodeId, nodeId);
+  const other = await h.access.createProject(anna, { name: 'Другой проект', requestId: 'other' });
+  assert.equal('infobotNodeId' in await graph.manifest(anna, other.id), false);
+  const task = await h.create(anna, 'task', 'Проверить монтаж');
+  const route = async (target: string, objectId = task.objectId, baseVersion = 1) =>
+    (await graph.mutate(mcp, projectId, [{ op:'dispatch', objectId, baseVersion, nodeId:target, requestId:randomUUID() }], 'test')).results[0];
+  for (const target of ['auto', nodeId]) {
+    const result = await route(target);
+    assert.ok(!result.ok && result.error.code === 'NO_NODE');
+  }
+  const worker = await h.create(anna, 'node', 'Редактор');
+  assert.ok((await route('auto')).ok);
+  const ordinary = await graph.get(anna, projectId, task.objectId);
+  assert.equal(ordinary.links[0].toId, worker.objectId);
+  assert.equal('chatScope' in ordinary, false);
+  const ask = (body: object) => chat(db, graph, '', async () => boris.userId, { requestId:randomUUID(), ...body }, 'test', projectId, nodeId);
+  const add = await ask({material:{title:'Срок', body:'Два дня.'}});
+  const materialId = add.indexes![0].materialId;
+  const questionId = (await ask({question:'Какой срок?', materialId})).submitted!;
+  for (const job of [add.submitted!, questionId]) {
+    assert.equal((await graph.get(mcp, projectId, job)).links.find(link => link.relation === 'routed_to')?.toId, nodeId);
+    assert.equal((await route(worker.objectId, job, 2)).ok, false);
+  }
+  const edit = (await graph.mutate(mcp, projectId, [{op:'patch',objectId:questionId,baseVersion:2,
+    patch:{fields:{description:'Обычное поручение'}},requestId:randomUUID()}], 'test')).results[0];
+  assert.ok(!edit.ok && edit.error.code === 'VALIDATION');
+  await h.ok(anna, { op:'unlink', objectId:questionId, baseVersion:2, relation:'about', toId:materialId });
+  const scoped = await graph.get(mcp, projectId, questionId);
+  assert.equal(scoped.chatScope?.materialId, materialId);
+  assert.equal(scoped.links.some(link => link.relation === 'about'), false);
+  await assert.rejects(graph.get(h.stranger, projectId, questionId));
 });
