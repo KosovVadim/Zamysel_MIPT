@@ -35,7 +35,7 @@ export async function device(
 ) {
   const challenge = (code: string) => sha(id + ':' + code);
   if (!body || typeof body !== 'object') throw new Fault(422, 'VALIDATION', 'Проверьте запрос.');
-  const a = body as { action?: string; code?: string; expanded?:boolean };
+  const a = body as { action?: string; code?: string; expanded?:boolean; automation?:boolean };
   if (a.action === 'pair') {
     // No project lookup or account access until the participant explicitly approves.
     await app.db.query('delete from most_devices where expires_at<=now()');
@@ -67,9 +67,9 @@ export async function device(
     await app.db.query('delete from most_devices where member_id=$1 and project_id=$2', [memberId, id]);
   } else if (a.action === 'approve' && typeof a.code === 'string' && /^[0-9]{8}$/.test(a.code)) {
     const [row] = await app.db.query(
-      `update most_devices set member_id=$1,session_hash=$2,challenge_hash=null,expanded=case when member_id is null then $5 else false end,
+      `update most_devices set member_id=$1,session_hash=$2,challenge_hash=null,automation=(member_id is not null and $6),expanded=case when member_id is null then $5 else false end,
       expires_at=now()+case when member_id is null then interval '7 days' else interval '24 hours' end where project_id=$3 and challenge_hash=$4 and expires_at>now() and (member_id is null or (member_id=$1 and session_hash=$2)) returning pairing_id`,
-      [memberId, sha(session!), id, challenge(a.code), a.expanded === true],
+      [memberId, sha(session!), id, challenge(a.code), a.expanded === true, a.automation === true],
     );
     if (!row) throw new Fault(422, 'INVALID_CODE', 'Код не подходит или уже истёк.');
     return Response.json({ok:true, pairingId:row.pairing_id}, {headers});
@@ -80,7 +80,7 @@ export async function device(
 export async function pairedUser(app: App, id: string, token?: string) {
   const [row] = token
     ? await app.db.query(
-        `select m.user_id, m.role, d.pairing_id, d.activated_at, d.expanded from most_devices d
+        `select m.user_id, m.role, d.pairing_id, d.activated_at, d.automation, d.expanded from most_devices d
     join memberships m on m.id=d.member_id and m.project_id=d.project_id and m.removed_at is null
     join sessions s on s.token_hash=d.session_hash and s.user_id=m.user_id and s.expires_at>now()
     where d.challenge_hash is null and d.project_id=$1 and d.device_hash=$2 and d.expires_at>now()`,
@@ -88,7 +88,7 @@ export async function pairedUser(app: App, id: string, token?: string) {
       )
     : [];
   if (!row) throw new Fault(401, 'UNAUTHORIZED', 'Подтвердите доступ к проекту.');
-  return { pairingId: row.pairing_id as string, role: row.role as string, userId: row.user_id as string, active: !!row.activated_at, expanded: !!row.expanded };
+  return { automation:!!row.automation, pairingId: row.pairing_id as string, role: row.role as string, userId: row.user_id as string, active: !!row.activated_at, expanded: !!row.expanded };
 }
 
 // The first successful read wins, even with multiple tabs.

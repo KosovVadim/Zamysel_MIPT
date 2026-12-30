@@ -150,9 +150,11 @@ export class Graph {
 
   // ---------- Запись ----------
   /** Для зависимых команд: результат создания доступен следующему шагу до общего commit. */
-  async atomic<T>(ctx: Ctx, projectId: string, run: (once: (op: Operation) => Promise<OpResult>) => Promise<T>) {
-    const result = await write(this.db, ctx, projectId, (tx, me) =>
-      run(op => this.#once(tx, ctx, projectId, me, op)));
+  async atomic<T>(ctx: Ctx, projectId: string, run: (once: (op: Operation) => Promise<OpResult>) => Promise<T>, authorize?: (tx: Sql, me: Member) => Promise<void>) {
+    const result = await write(this.db, ctx, projectId, async (tx, me) => {
+      await authorize?.(tx, me);
+      return run(op => this.#once(tx, ctx, projectId, me, op));
+    });
     this.onWrite();
     return result;
   }

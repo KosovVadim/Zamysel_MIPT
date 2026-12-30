@@ -121,7 +121,16 @@ export async function most(
   }
   actions.search = { ...read('search'), params: ['text'] };
   actions.get = { ...read('get'), params: ['id'] };
-  if (permissions.includes('write')) {
+  const linkMode=headers.get('Most-Write');
+  if (linkMode==='save') {
+    actions.save={method:'POST',href:path+'?action=save',maxBatch:50,atomic:true,
+      body:{requestId:'<unique-id>',draft:[{type:'task',title:'<title>'}]},
+      retry:'Reuse requestId and the identical body. A file must be sent separately.'};
+    actions.upload={method:'POST',href:path+'?action=upload',headers:['Most-Filename','Content-Type','Idempotency-Key'],body:'bytes'};
+    actions.download={...read('download'),params:['id']};
+    actions.file={...read('file'),params:['id','page']};
+  }
+  if (!linkMode && permissions.includes('write')) {
     actions.write = {
       method: 'POST',
       href: path,
@@ -166,8 +175,8 @@ export async function most(
       const { cursor: _, ...info } = manifest;
       result = {
         ...info,
-        operations: expanded ? available(owner) : ['create', 'patch'],
-        permissions: expanded ? permissions : ['read', 'write_tasks_and_notes'],
+        operations: linkMode==='draft' ? ['draft'] : linkMode==='save' ? ['save','upload','download','file'] : expanded ? available(owner) : ['create', 'patch'],
+        permissions: linkMode==='draft' ? ['read'] : linkMode==='save' ? ['read','write_tasks_and_notes','files'] : expanded ? permissions : ['read','write_tasks_and_notes'],
         members: (await app.access.members(ctx, id)).items,
       };
       break;
@@ -203,7 +212,7 @@ export async function most(
           ...item,
           actions: {
             open: read('get&id=' + item.id),
-            ...(permissions.includes('write')
+            ...(!linkMode && permissions.includes('write')
               ? {
                   edit: {
                     method: 'POST',

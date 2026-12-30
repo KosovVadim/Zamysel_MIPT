@@ -64,8 +64,9 @@ export class Files {
     } catch (e) { await rm(part, { force: true }); throw e; }
     return null;
   }
-  async complete(ctx: Ctx, projectId: string, input: { uploadId: string; requestId: string }) {
+  async complete(ctx: Ctx, projectId: string, input: { uploadId: string; requestId: string }, authorize?: (tx:Sql)=>Promise<void>) {
     const fileId = await write(this.db, ctx, projectId, async (tx, me) => {
+      await authorize?.(tx);
       // Строка загрузки заблокирована до конца проверки, поэтому PUT не подменит уже проверенные байты.
       const [t] = await tx.query(`select * from transfers where id = $1 and project_id = $2 and user_id = $3 and direction = 'upload' for update`, [uuid(input.uploadId), projectId, ctx.userId]);
       if (!t) throw notFound('Загрузка не найдена.');
@@ -86,11 +87,16 @@ export class Files {
     return { fileId, status: f.status };
   }
   /** Текст одним вызовом: у агентов в ChatGPT и claude.ai нет сети, чтобы передать байты по ссылке. Повтор requestId вернёт тот же файл. */
-  async upload(ctx: Ctx, projectId: string, input: { name: string; mime: string; text: string; requestId: string }) {
+  async upload(ctx: Ctx, projectId: string, input: { name: string; mime: string; text: string; requestId: string }, authorize?: (tx:Sql)=>Promise<void>) {
     if (TYPES[input.mime] !== 'text') throw new Fault(422, 'UNSUPPORTED_TYPE', 'Текстом передаются text/plain и text/markdown. Для PDF используйте prepare.', { path: 'mime' });
+    return this.uploadBytes(ctx,projectId,input,Buffer.from(input.text),authorize);
+  }
+  async uploadBytes(ctx:Ctx,projectId:string,input:{name:string;mime:string;requestId:string},bytes:Buffer<ArrayBuffer>,authorize?:(tx:Sql)=>Promise<void>) {
+    if (!Object.hasOwn(TYPES,input.mime) || !bytes.length || bytes.length>LIMITS.fileBytes)
+      throw new Fault(422,'VALIDATION','Проверьте размер и формат файла.');
     await requireMember(this.db, ctx, projectId);
     const h = createHash('sha256').update(JSON.stringify(['upload', ctx.userId, projectId, input.requestId])).digest('hex');
-    const uploadId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`, bytes = Buffer.from(input.text);
+    const uploadId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
     const [done] = await this.db.query(`select t.name, t.mime, t.object_id, a.sha256 from transfers t left join attachments a on a.object_id = t.object_id where t.id = $1`, [uploadId]);
     if (done?.object_id) {
       if (done.name !== input.name || done.mime !== input.mime || done.sha256 !== sha(bytes)) throw new Fault(409, 'IDEMPOTENCY_MISMATCH', 'Этот requestId уже использован для другого файла. Возьмите новый.');
@@ -99,7 +105,7 @@ export class Files {
       const { url } = await this.prepare(ctx, projectId, { ...input, size: bytes.length }, uploadId);
       await this.transfer(url.slice(url.lastIndexOf('/') + 1), 'PUT', new Blob([bytes]).stream());
     }
-    return this.complete(ctx, projectId, { uploadId, requestId: input.requestId });
+    return this.complete(ctx, projectId, { uploadId, requestId: input.requestId }, authorize);
   }
   async read(ctx: Ctx, projectId: string, id: string, page?: number, download = false) {
     await requireMember(this.db, ctx, projectId);

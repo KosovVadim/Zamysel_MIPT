@@ -1,4 +1,4 @@
-import { mostDraft, draftGuide } from './most-draft.ts';
+import { automate, mostDraft, draftGuide } from './most-draft.ts';
 import {activate,device,pairedUser,issueLink,webCredentials} from './most-device.ts';
 import {delta,most,mostLink,negotiate,stream,waitForEvent} from './most.ts';
 import { deadlineEvents } from './deadline-events.ts';
@@ -259,6 +259,12 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     });
   }
 
+  async function filePage(ctx:Ctx,id:string,url:URL) {
+    const page=Number(url.searchParams.get('page') ?? 1);
+    if (!Number.isSafeInteger(page) || page<1) throw new Fault(422,'VALIDATION','Укажите номер страницы от 1.');
+    return files.read(ctx,id,url.searchParams.get('id')??'',page,false);
+  }
+
   async function bridge(request: Request, url: URL, meta: Meta) {
     const path = url.pathname,
       id = path.slice('/most/'.length).replace(/\/device$/, '');
@@ -267,11 +273,66 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       ...SECURITY,
       Link: mostLink(path),
       'Cache-Control': 'private, no-store',
-      Vary: 'Accept, Cookie, Authorization, Most-Cursor',
+      Vary: 'Accept, Cookie, Authorization, Most-Cursor, Most-Project',
     });
     meta.op = 'most';
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response(null, { status: 405, headers });
     const deviceName = (secure ? '__Host-' : '') + 'most_' + id;
+    // A project link can be used without cookies by HTTP clients. Never fall
+    // through to the session identity or the wider JSON-RPC endpoint.
+    if (request.headers.has('most-project')) {
+      if (request.headers.has('origin')) sameOrigin(request);
+      const nonce=request.headers.get('most-project')!;
+      if (!/^[\w-]{43}$/.test(nonce) || path.endsWith('/device')) throw notFound();
+      const {token}=webCredentials(o.secret,id,nonce);
+      const identify=async()=>({userId:(await pairedUser(app,id,token)).userId,channel:'web' as const});
+      const user=await pairedUser(app,id,token);
+      const ctx={userId:user.userId,channel:'web' as const};
+      rate('user:'+ctx.userId,600,60);
+      const since=request.headers.get('most-cursor') || request.headers.get('last-event-id') || '';
+      const action=url.searchParams.get('action') || 'changes';
+      meta.op='most.http';
+      if (request.method==='HEAD') return new Response(null,{headers});
+      if (request.method==='POST') {
+        if (!user.automation || !['save','upload'].includes(action)) throw new Fault(403,'PROJECT_SCOPE','Запись без подтверждения не разрешена.');
+        rate('most-save:'+ctx.userId,60,60);
+        if(action==='upload') {
+          const mime=request.headers.get('content-type')?.split(';')[0]??'';
+          const name=decodeURIComponent(request.headers.get('most-filename')??'').trim();
+          const key=request.headers.get('idempotency-key')?.trim();
+          if(!key||key.length>100||!name||name.length>200||/[\x00-\x1f/\\]/.test(name))
+            throw new Fault(422,'VALIDATION','Укажите Most-Filename и Idempotency-Key.');
+          const requestId=sha(JSON.stringify(['most-binary',user.pairingId,key]));
+          const data=await files.uploadBytes(ctx,id,{name,mime,requestId},await readBytes(request,LIMITS.fileBytes),async tx=>{
+            const [live]=await tx.query(
+              `select 1 from most_devices d join sessions s on s.token_hash=d.session_hash
+               join memberships m on m.id=d.member_id and m.project_id=d.project_id and m.user_id=s.user_id
+               where d.project_id=$1 and d.device_hash=$2 and d.automation and d.challenge_hash is null
+               and d.activated_at is not null and d.expires_at>now() and s.expires_at>now() and m.removed_at is null for share`,
+              [id,sha(token)]);
+            if(!live) throw new Fault(403,'PROJECT_SCOPE','Обновите подключение.');
+          });
+          return Response.json({ok:true,...data},{headers});
+        }
+        return Response.json(await automate(app,id,ctx.userId,user.pairingId,await json(request)),{headers});
+      }
+      if (!user.active) await activate(app,token,id);
+      if (action==='wait_for_team_event')
+        return waitForEvent(app,identify,ctx,id,since,request,headers,Number(url.searchParams.get('timeout')??25));
+      if (action==='changes' && request.headers.get('accept')==='text/event-stream')
+        return stream(app,identify,ctx,id,since,request,headers);
+      if (action==='download' && user.automation) {
+        const file=await files.read(ctx,id,url.searchParams.get('id')??'',undefined,true);
+        return transfer(request,new URL(file.downloadUrl!),meta);
+      }
+      if (action==='file' && user.automation)
+        return Response.json(await filePage(ctx,id,url),{headers});
+      if (!['changes','context','get','mine','tasks','notes','history','search','tools','inspect','invoke'].includes(action))
+        throw new Fault(403,'PROJECT_SCOPE','Действие недоступно.');
+      const raw={...Object.fromEntries(url.searchParams),action};
+      headers.set('Most-Write',user.automation?'save':'draft');
+      return most(app,ctx,id,raw,since,meta.traceId,request,headers,false,false,async()=>{throw notFound();});
+    }
     if (url.searchParams.has('draft') && !path.endsWith('/device')) {
       meta.op = 'most.draft';
       headers.set('X-Robots-Tag','noindex, nofollow, noarchive');
@@ -282,7 +343,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       sameOrigin(request);
       rate('most-draft:'+meta.ip,120,60);
       return Response.json(await mostDraft(app,id,cookie(request),url.searchParams.get('draft')!,
-        await json(request,32768),meta.traceId), {headers});
+        await json(request),meta.traceId), {headers});
     }
     // Explicit cookie-free, read-only HTML transport for agents with URL fetch only.
     if (!path.endsWith('/device') && (url.searchParams.has('html') || url.searchParams.has('connect') || url.searchParams.has('project') || url.searchParams.has('access') || url.searchParams.has('grant'))) {
@@ -357,7 +418,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       }
       rate('user:' + user.userId,600,60);
       const action = url.searchParams.get('action') || 'overview';
-      if (!['overview','mine','tasks','notes','context','search','get','history','tools','inspect','invoke'].includes(action)) return page('Действие недоступно.',403);
+      if (!['overview','mine','tasks','notes','context','search','get','history','tools','inspect','invoke','changes','file'].includes(action)) return page('Действие недоступно.',403);
       const raw: Record<string,string> = {action};
       for (const field of ['id','text','page','tool','args']) {
         const value = url.searchParams.get(field);
@@ -365,15 +426,29 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       }
       const ctx = {userId:user.userId,channel:'web' as const};
       const link = (action: string, extra = '') => escape(path+(nonce !== null ? (readOnly ? '?project=' : '?access=')+encodeURIComponent(nonce) : '?grant='+encodeURIComponent(grant))+'&action='+action+extra);
-      let data: {result:unknown};
+      let resume='', data: {result:unknown};
       try {
-        if (action === 'overview' || (action === 'search' && !raw.text?.trim())) {
+        if (action==='changes') {
+          const since=url.searchParams.get('since');
+          if (!since) throw new Fault(422,'VALIDATION','Используйте ссылку изменений из обзора.');
+          const delivery=await delta(app,ctx,id,since);
+          data={result:delivery};
+          resume=delivery.reset ? '<a href="'+link('overview')+'">Обновить контекст</a>' :
+            '<a href="'+link('changes','&since='+encodeURIComponent(delivery.cursor)+'&retry='+randomUUID())+'">'+
+            (delivery.hasMore?'Следующая порция изменений':'Изменения после этого ответа')+'</a>';
+        } else if (action==='file') {
+          if (!user.automation && !user.expanded) throw new Fault(403,'PROJECT_SCOPE','Нет доступа к содержимому файлов.');
+          const file=await filePage(ctx,id,url);
+          data={result:file};
+          if (file.nextPage) resume='<a href="'+link('file','&id='+file.id+'&page='+file.nextPage)+'">Следующая страница файла</a>';
+        } else if (action === 'overview' || (action === 'search' && !raw.text?.trim())) {
           const manifest = await app.graph.manifest(ctx,id);
           const listed = await app.graph.list(ctx,{projectId:id,mode:'list',filters:{types:['task','note']},sort:'updated',limit:15,cursor:raw.page});
           data = {result:{project:{id,name:manifest.name,description:manifest.description},...listed}};
+          resume='<a href="'+link('changes','&since='+encodeURIComponent(manifest.cursor)+'&retry='+randomUUID())+'">Изменения с этого обзора</a>';
         } else {
           const result = await most(app,ctx,id,raw,'',meta.traceId,
-            new Request(origin+path),new Headers(),false,user.expanded,async()=>{throw notFound();});
+            new Request(origin+path),new Headers({'Most-Write':user.automation?'save':'draft'}),false,user.expanded,async()=>{throw notFound();});
           data = await result.json() as {result:unknown};
         }
       } catch (e) {
@@ -392,7 +467,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
           (action==='tools' ? (data.result as {tools:{name:string}[]}).tools.map(t=>
             '<a href="'+link('inspect','&tool='+encodeURIComponent(t.name))+'">'+escape(t.name)+'</a>').join(' ') : '')
         : '';
-      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history','tools'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav>'+guide+'<p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
+      const transport=(user.automation || user.expanded ? '<p>Чтение файлов: action=file, id и page от 1.</p>' : '')+
+        (user.automation && nonce ? '<p>Для клиента с HTTP разрешена запись без подтверждения по запросу пользователя. POST на этот же путь с единственным параметром ?action=save. Заголовок Most-Project — значение project из исходного URL. JSON: {"requestId":"новый уникальный ключ","draft":объект или массив правок}. При повторе сохраните ключ и тело. Проверьте ok. Если доступен только просмотр ссылок, используйте черновик.</p>' : '');
+      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history','tools'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav>'+resume+transport+guide+'<p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
     }
     if (path.endsWith('/device')) {
       sameOrigin(request);
@@ -599,10 +676,13 @@ function parse(schema: NonNullable<Endpoint['body']>, input: unknown) {
   const issue = r.error.issues[0];
   throw new Fault(422, 'VALIDATION', `Проверьте поле «${issue.path.join('.') || 'запрос'}»: ${issue.message}`, { path: issue.path.join('.'), issues: r.error.issues.slice(0, 10).map(i => ({ path: i.path.join('.'), message: i.message })) });
 }
-async function json(request: Request, max = LIMITS.jsonBytes): Promise<any> {
+async function readBytes(request:Request,max:number) {
   const chunks: Uint8Array[] = []; let size = 0;
   for await (const chunk of request.body ?? []) { size += chunk.length; if (size > max) throw new Fault(413, 'TOO_LARGE', 'Слишком большой запрос.'); chunks.push(chunk); }
-  const raw = Buffer.concat(chunks).toString(), type = request.headers.get('content-type')?.split(';')[0];
+  return Buffer.concat(chunks);
+}
+async function json(request: Request, max = LIMITS.jsonBytes): Promise<any> {
+  const raw = (await readBytes(request,max)).toString(), type = request.headers.get('content-type')?.split(';')[0];
   if (type === 'application/x-www-form-urlencoded') return Object.fromEntries(new URLSearchParams(raw));
   try { const v = JSON.parse(raw); if (type === 'application/json' && v && typeof v === 'object') return v; } catch { /* ниже */ }
   throw new Fault(422, 'VALIDATION', 'Нужен корректный JSON с Content-Type: application/json.');

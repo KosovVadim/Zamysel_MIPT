@@ -1,5 +1,6 @@
+import {watchMost} from './most-watch.js';
 import { animateScene } from "./invite-motion.js";
-import { waitForAssistant, codeRow, icon, h, newId, copy, mostPrompt, mostDevice } from './ui.js';
+import { automationOption, waitForAssistant, codeRow, icon, h, newId, copy, mostPrompt, mostDevice } from './ui.js';
 const $ = (s) => document.querySelector(s);
 const id = location.pathname.split('/')[2] || new URL(location.href).searchParams.get('project');
 const path = '/most/' + id;
@@ -34,12 +35,15 @@ $('#copy').onclick = async () => {
 };
 let approval = 0;
 const manualCode=$('#approve input');
+const automation=automationOption();
+$('#approve').before(automation.label);
 manualCode.className='mostCode';
 $('#approve').prepend(codeRow(manualCode));
 $('#approve').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const {pairingId} = await mostDevice(id, 'approve', manualCode.value);
+    const {pairingId} = await mostDevice(id, 'approve', manualCode.value, automation.input.checked);
+    automation.input.checked=false;
     const current = ++approval;
     e.target.reset();
     manualCode.dispatchEvent(new Event("input"));
@@ -206,9 +210,9 @@ function render(item) {
   return box;
 }
 
-async function request(args, post = false) {
+async function request(args, post = false, since = key && localStorage.getItem(key)) {
   const headers = { Accept: 'application/json' };
-  if (key && localStorage.getItem(key)) headers['Most-Cursor'] = localStorage.getItem(key);
+  if (since) headers['Most-Cursor'] = since;
   if (post) headers['Content-Type'] = 'application/json';
   const res = await fetch(path + (post ? '' : '?' + new URLSearchParams(args)), {
     headers,
@@ -230,29 +234,12 @@ async function request(args, post = false) {
 }
 
 function watch() {
-  if (source || !window.EventSource) return;
-  source = new EventSource(path + '?since=' + encodeURIComponent(localStorage.getItem(key)));
-  const update = () => {
+  if (source) return;
+  source=watchMost(path,()=>localStorage.getItem(key),()=>{
     if (dirty) notice.textContent = 'Проект изменился. Сохраните правку или обновите список.';
     else if (busy) pending = true;
     else run();
-  };
-  source.addEventListener('changes', update);
-  source.addEventListener('reset', update);
-  source.addEventListener('unavailable', () => {
-    source?.close();
-    source = null;
-    run();
-  });
-  source.addEventListener('ready', () => {
-    if (notice.textContent === 'Восстанавливаем связь…') notice.textContent = 'Связь восстановлена';
-  });
-  source.onerror = () => {
-    if (source?.readyState === EventSource.CLOSED) {
-      source = null;
-      notice.textContent = 'Поток остановлен. Нажмите «Обновить».';
-    } else if (source) notice.textContent = 'Восстанавливаем связь…';
-  };
+  },()=>run());
 }
 async function run(op, requested = mode) {
   if (busy) return { error: 'Дождитесь завершения запроса' };
@@ -285,7 +272,7 @@ async function run(op, requested = mode) {
     }
     const seen = new Set();
     async function call(args, post = false) {
-      let response = await request(args, post);
+      let response = await request(args, post, cursor ?? (key && localStorage.getItem(key)));
       const result = response.result;
       for (;;) {
         for (const event of response.events)
@@ -297,10 +284,8 @@ async function run(op, requested = mode) {
         reset ||= response.reset;
         cursor = response.cursor;
         if (!response.hasMore) break;
-        localStorage.setItem(key, cursor);
-        response = await request({ action: 'changes' });
+        response = await request({ action: 'changes' },false,cursor);
       }
-      localStorage.setItem(key, cursor);
       return result;
     }
     if (op) {
@@ -344,6 +329,7 @@ async function run(op, requested = mode) {
         : rows.length
           ? 'Записей — ' + rows.length
           : 'Пока ничего нет';
+    if (cursor) localStorage.setItem(key,cursor);
     watch();
     return {
       tasks: rows.map(({ id, title, version, fields }) => ({ id, title, version, ...fields })),

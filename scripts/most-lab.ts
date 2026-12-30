@@ -1,11 +1,16 @@
 // Experimental GET transport. Never mount on the application router or accept a database URL.
 import { randomUUID } from 'node:crypto';
+import { mkdtemp,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Sql } from '../src/db.ts';
+import { Files } from '../src/files.ts';
 import { serve } from '@hono/node-server';
 import { Access, secret, sha, type Ctx } from '../src/access.ts';
-import { Fault, type Operation } from '../src/contract.ts';
+import { Fault } from '../src/contract.ts';
 import { openDatabase, migrate } from '../src/db.ts';
 import { Graph } from '../src/graph.ts';
-import { draft, draftOperation } from '../src/most-draft.ts';
+import { payload, draftOperation } from '../src/most-draft.ts';
 
 const headers = {
   'Cache-Control':'private, no-store', 'Referrer-Policy':'no-referrer',
@@ -18,6 +23,8 @@ export async function mostLab(origin:string, clock=Date.now) {
   const db = await openDatabase({});
   await migrate(db);
   const access = new Access(db,origin,secret()), graph = new Graph(db);
+  const dir=await mkdtemp(join(tmpdir(),'most-lab-'));
+  const files=new Files({db,graph,dir,origin,embedder:null});
   const person = async (login:string):Promise<Ctx> => ({
     userId:(await access.createUser({login,name:login,password:secret()})).id,channel:'web'
   });
@@ -28,7 +35,8 @@ export async function mostLab(origin:string, clock=Date.now) {
   const session=await access.openSession(agent.userId);
   const path='/most/'+id+'/'+secret();
   const expires=clock()+900_000;
-  const tickets=new Map<string,{op:Operation; until:number; receipt?:unknown}>();
+  type Ticket={apply:(guard:(tx:Sql)=>Promise<void>)=>Promise<unknown>;until:number;receipt?:Promise<unknown>};
+  const tickets=new Map<string,Ticket>();
   let budget=100;
   async function handle(req:Request) {
     const u=new URL(req.url), q=u.searchParams;
@@ -40,48 +48,66 @@ export async function mostLab(origin:string, clock=Date.now) {
     await access.sessionUser(session);
     const {role}=await graph.manifest(agent,id);
     const action=q.get('action');
+    if(action==='file') return reply(await files.read(agent,id,q.get('id')||''));
     if(!action || action==='read') {
       const {items}=await graph.list(agent,{projectId:id,mode:'list',limit:100});
       return reply({role,items,instructions:[
         'Изолированный тест. Только вымышленные данные. Открывай адреса напрямую, не публикуй их.',
         'К исходному пути добавь ?action=prepare&type=task&title=Тест или type=note. Кодируй значения URL.',
         'Можно добавить text, для задачи status=todo|doing|blocked|done, dueDate, result. Для правки добавь id и version, укажи только изменяемые поля.',
+        'Пакет: action=prepare&batch=URL-кодированный массив объектов. Файл: action=prepare&type=file&name=Итог.md&text=Текст. Читать через action=file и id.',
         'Сверь change с просьбой пользователя. Если всё совпадает, открой тот же путь с ?action=commit&ticket=ЗНАЧЕНИЕ из ответа. Успех только при ok=true.'
       ]});
     }
     if(action==='prepare') {
       q.delete('action');
-      const parsed=draft.safeParse(Object.fromEntries(q));
-      if(!parsed.success) return reply({error:'invalid fields'},422);
-      const d=parsed.data;
-      const {change,op}=draftOperation(d,path);
-      if(d.id) {
-        const item=await graph.get(agent,id,d.id);
-        if(item.type!==d.type || item.version!==Number(d.version)) return reply({error:'stale or wrong type'},409);
+      let body:unknown=Object.fromEntries(q);
+      if(q.size===1 && q.has('batch')) {
+        try { body=JSON.parse(q.get('batch')!); } catch { return reply({error:'invalid JSON'},422); }
+        if(!Array.isArray(body)) return reply({error:'invalid batch'},422);
       }
+      const parsed=payload.safeParse(body);
+      if(!parsed.success) return reply({error:'invalid fields'},422);
       if(budget<=0) return reply({error:'lab limit'},429);
+      const d=parsed.data;
+      let apply:Ticket['apply'];
+      if(!Array.isArray(d) && d.type==='file') {
+        const mime=/\.md$/i.test(d.name)?'text/markdown':'text/plain';
+        apply=async guard=>({ok:true,...await files.upload(agent,id,{...d,mime,requestId:sha(JSON.stringify(d))},guard)});
+      } else {
+        const items=Array.isArray(d)?d:[d];
+        const ops=items.map((item,i)=>draftOperation(item,Array.isArray(d)?sha(JSON.stringify([path,d,i])):path).op);
+        for(const item of items) {
+          if(!item.id) continue;
+          const previous=await graph.get(agent,id,item.id);
+          if(previous.type!==item.type || previous.version!==Number(item.version)) return reply({error:'stale or wrong type'},409);
+        }
+        apply=guard=>graph.atomic(agent,id,async once=>{
+          const results=[];
+          for(const op of ops) results.push(await once(op));
+          return Array.isArray(d)?{ok:true,results}:results[0];
+        },guard);
+      }
       budget--;
       const ticket=secret(), until=Math.min(expires,clock()+60000);
-      tickets.set(ticket,{op,until});
-      // Return no navigable commit link. This deters simple crawlers, not arbitrary clients.
-      return reply({state:'prepared',type:d.type,id:d.id,version:d.version,change,ticket,until,
+      tickets.set(ticket,{apply,until});
+      return reply({state:'prepared',change:d,ticket,until,
         next:'Сверь правку. Для записи подставь ticket в инструкцию из обзора.'});
     }
     if(action!=='commit'||q.size!==2) return reply({error:'invalid action'},422);
     const entry=tickets.get(q.get('ticket')??'');
     if(!entry || entry.until<=clock()) return reply({error:'unknown or expired ticket'},410);
-    if(entry.receipt) return reply(entry.receipt);
-    // Graph checks live membership under the project lock and deduplicates concurrent retries.
-    const {results:[result]}=await graph.mutate(agent,id,[entry.op],randomUUID(),async(tx,me)=>{
-      const [active]=await tx.query('select 1 from sessions where user_id=$1 and token_hash=$2 and expires_at>now() for share',[agent.userId,sha(session)]);
-      if(!active || me.memberId!==memberId || entry.until<=clock()) throw new Fault(403,'FORBIDDEN','Доступ истёк');
+    // Share an in-flight commit across simultaneous previews and retries.
+    entry.receipt??=entry.apply(async tx=>{
+      const [active]=await tx.query(
+        `select 1 from sessions s join memberships m on m.user_id=s.user_id
+         where m.id=$1 and m.removed_at is null and s.token_hash=$2 and s.expires_at>now() for share`,[memberId,sha(session)]);
+      if(!active || entry.until<=clock()) throw new Fault(403,'FORBIDDEN','Доступ истёк');
     });
-    if(!result.ok) return reply(result,result.status);
-    entry.receipt=result;
-    return reply(result);
+    return reply(await entry.receipt);
   }
   return {
-    url:origin+path, close:()=>db.close(), revoke:()=>access.closeSession(session),
+    url:origin+path, close:async()=>{await files.stop();await db.close();await rm(dir,{recursive:true,force:true});}, revoke:()=>access.closeSession(session),
     remove:()=>access.removeMember(owner,id,memberId),
     fetch:async(req:Request)=>{
       try { return await handle(req); }
@@ -94,8 +120,12 @@ if(import.meta.main) {
   const port=Number(process.env.PORT||8787);
   const origin=new URL(process.env.LAB_ORIGIN||'http://127.0.0.1:'+port).origin;
   const lab=await mostLab(origin);
-  serve({hostname:'127.0.0.1',port,fetch:lab.fetch},()=>{
+  const server=serve({hostname:'127.0.0.1',port,fetch:lab.fetch},()=>{
     console.log('Тестовая ссылка на 15 минут. Только вымышленные данные. Не публикуйте.');
     console.log(lab.url);
   });
+  const stop=()=>server.close(()=>void lab.close());
+  process.once('SIGINT',stop);
+  process.once('SIGTERM',stop);
+  setTimeout(stop,900000).unref();
 }

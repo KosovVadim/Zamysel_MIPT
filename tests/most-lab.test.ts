@@ -45,6 +45,13 @@ test('MOST lab: GET-only member, receipt, preview, conflict and revocation',asyn
   assert.equal((await fetch(expired)).status,410);
   assert.equal((await fetch(await commit(note))).status,200);
   assert.equal((await read()).items.length,2);
+  const bundle=await commit({batch:JSON.stringify([{...task,title:'Ещё задача'},note])});
+  assert.equal((await (await fetch(bundle)).json()).results.length,2);
+  assert.equal((await read()).items.length,4);
+  const upload=await commit({type:'file',name:'Тест.txt',text:'Проверка'});
+  const file=await (await fetch(upload)).json();
+  assert.ok(file.ok && file.fileId);
+  assert.equal((await (await fetch(url+'?action=file&id='+file.fileId)).json()).title,'Тест.txt');
   const pending=await commit({...note,title:'Отозвано'});
   await lab.remove();
   assert.equal((await fetch(pending)).status,404);

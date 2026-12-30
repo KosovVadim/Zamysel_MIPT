@@ -152,14 +152,18 @@ export async function mostPrompt(projectId) {
     '2. Только после моего подтверждения открой напрямую вторую ссылку. Если видишь «Ожидание подтверждения», перейди по ссылке «Прочитать проект после подтверждения» на этой странице. Прочитай обзор, задачи и заметки. Кратко расскажи, над чем работает команда и что актуально сейчас.',
     path + '?project=' + nonce,
     '',
-    '3. Только по моей просьбе создать или изменить задачу или заметку подготовь ссылку на черновик по инструкции МОСТа. Я проверю и сохраню его в Замысле. До подтверждения это только черновик.',
+    '3. Меняй данные только по моей просьбе. Если МОСТ разрешил запись и доступен POST, следуй инструкции сервера. Иначе дай ссылку на черновик. Объедини правки в один пакет. До сохранения это черновик. Для следующего визита сохрани ссылку изменений из обзора внутри чата, не показывай её.',
     'Используй просмотр веб-страниц. Не публикуй адреса подключения и чтения и не отправляй их в поисковую строку. При ошибке сообщи этап и причину без секретов.'
   ].join('\n');
 }
-export async function mostDevice(projectId, action, code) {
+export function automationOption() {
+  const input=h('input',{type:'checkbox'});
+  return {input,label:h('label',{class:'mostAutomation'},input,'Разрешить агенту на 24 часа читать файлы и без подтверждения сохранять задачи, заметки, TXT, Markdown и PDF. Доступ получит любой, у кого есть ссылка подключения.')};
+}
+export async function mostDevice(projectId, action, code, automation=false) {
   const res = await fetch('/most/' + projectId + '/device', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, code }), signal: AbortSignal.timeout(15000)
+    body: JSON.stringify({ action, code, automation }), signal: AbortSignal.timeout(15000)
   });
   const data = await res.json();
   if (!res.ok) throw Error(data.error.message);
