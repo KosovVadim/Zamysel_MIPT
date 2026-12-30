@@ -67,13 +67,15 @@ export function analyze() {
           declarations.set(file + ':' + n.pos, id);
           owner = id;
         }
-        if (ts.isFunctionDeclaration(n) && n.name) declare(n.name.getText());
+        // Local helpers (e.g. run and drain) can share names in different services.
+        const scoped = (name: string) => owner ? owner + '.' + name : name;
+        if (ts.isFunctionDeclaration(n) && n.name) declare(scoped(n.name.getText()));
         if ((ts.isMethodDeclaration(n) || ts.isMethodSignatureDeclaration(n)) &&
           (ts.isClassDeclaration(n.parent) || ts.isInterfaceDeclaration(n.parent))) {
           declare(n.parent.name!.getText() + '.' + n.name.getText());
         }
         if (ts.isVariableDeclaration(n) && n.initializer && ts.isArrowFunction(n.initializer) &&
-          (ts.isSourceFile(n.parent.parent.parent) || owner === 'createApp' || owner === 'createMcp')) declare(n.name.getText());
+          (ts.isSourceFile(n.parent.parent.parent) || owner === 'createApp' || owner === 'createMcp')) declare(scoped(n.name.getText()));
         if (name === 'app.ts' && ts.isPropertyAssignment(n) && ts.isStringLiteral(n.name) &&
           /^[A-Z]+ \//.test(n.name.text)) declare(n.name.text, 'http');
         if (ts.isCallExpression(n)) {

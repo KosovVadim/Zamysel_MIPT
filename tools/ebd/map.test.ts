@@ -27,6 +27,14 @@ test('Каждый переход ссылается на исходник, об
   assert.ok(!('sources' in graph));
 });
 
+test('Одноимённые обработчики очередей и MCP сохраняют свои вызовы', () => {
+  for (const id of ['mostJobs.run', 'createMcp.run', 'mostJobs.drain', 'deadlineEvents.drain'])
+    assert.ok(graph.nodes.some(node => node.id === id), id);
+  assert.ok(graph.edges.some(e => e.from === 'mostJobs.drain' && e.to === 'mostJobs.run' && e.kind === 'call'));
+  assert.ok(graph.edges.some(e => e.from === 'mostJobs.run' && e.to === 'Graph.atomic' && e.kind === 'call'));
+  assert.ok(graph.edges.some(e => e.from === 'createMcp' && e.to === 'createMcp.run' && e.kind === 'call'));
+});
+
 test('MCP и МОСТ используют один каталог с отдельными обработчиками инструментов', () => {
   const calls = (from: string, to: string) => graph.edges.some(e => e.kind === 'call' && e.from === from && e.to === to);
   for (const adapter of ['createMcp', 'mostCatalog']) assert.ok(calls(adapter, 'projectTools'), adapter);
