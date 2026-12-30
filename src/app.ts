@@ -357,9 +357,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       }
       rate('user:' + user.userId,600,60);
       const action = url.searchParams.get('action') || 'overview';
-      if (!['overview','mine','tasks','notes','context','search','get','history'].includes(action)) return page('Действие недоступно.',403);
+      if (!['overview','mine','tasks','notes','context','search','get','history','tools','inspect','invoke'].includes(action)) return page('Действие недоступно.',403);
       const raw: Record<string,string> = {action};
-      for (const field of ['id','text','page']) {
+      for (const field of ['id','text','page','tool','args']) {
         const value = url.searchParams.get(field);
         if (value !== null) raw[field]=value;
       }
@@ -373,7 +373,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
           data = {result:{project:{id,name:manifest.name,description:manifest.description},...listed}};
         } else {
           const result = await most(app,ctx,id,raw,'',meta.traceId,
-            new Request(origin+path),new Headers(),false,false,async()=>{throw notFound();});
+            new Request(origin+path),new Headers(),false,user.expanded,async()=>{throw notFound();});
           data = await result.json() as {result:unknown};
         }
       } catch (e) {
@@ -384,8 +384,15 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         const ttvMs = await activate(app,grant,id);
         if (ttvMs !== undefined) log({op:'most.activated',ttvMs});
       }
-      const next = (data.result as {nextCursor?:string}|null)?.nextCursor;
-      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav><p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
+      // Tool cursors belong inside args. Replaying invoke without tool/args loses the query.
+      const next = action==='invoke' ? undefined : (data.result as {nextCursor?:string}|null)?.nextCursor;
+      const guide = action==='tools' || action==='inspect'
+        ? '<p>Только чтение. Описание: action=inspect и tool. Вызов: action=invoke, tool и args (JSON в URL-кодировке, без projectId). Замените action, сохранив доступ. Для продолжения списка передайте nextCursor в args.cursor с прежними параметрами. '+
+          '<a href="'+link('invoke','&tool=members&args=%7B%22op%22%3A%22list%22%7D')+'">Пример: состав команды</a></p>'+
+          (action==='tools' ? (data.result as {tools:{name:string}[]}).tools.map(t=>
+            '<a href="'+link('inspect','&tool='+encodeURIComponent(t.name))+'">'+escape(t.name)+'</a>').join(' ') : '')
+        : '';
+      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history','tools'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav>'+guide+'<p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
     }
     if (path.endsWith('/device')) {
       sameOrigin(request);

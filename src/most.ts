@@ -1,3 +1,4 @@
+import { mostCatalog } from './project-tools.ts';
 import {availableMostTools as available,mostToolDefinition as definition,describeMostTool as describe} from "./most-tools.ts";
 import type {EndpointKey} from './contract.ts';
 // MOST/1. Keep the delivery cursor independent of HTTP validators and list pagination.
@@ -10,14 +11,14 @@ import type { Ctx } from './access.ts';
 const page = queryRequest.shape.cursor;
 const input = z.strictObject({
   action: z
-    .enum(['mine', 'context', 'tasks', 'notes', 'search', 'get', 'history', 'write', 'changes', 'describe', 'call'])
+    .enum(['mine', 'context', 'tasks', 'notes', 'search', 'get', 'history', 'write', 'changes', 'describe', 'call', 'tools', 'inspect', 'invoke'])
     .default('mine'),
   id: z.uuid().optional(),
   text: queryRequest.shape.text,
   page,
   operations: operations.optional(),
   tool:z.string().max(50).optional(),
-  args:z.record(z.string(),z.unknown()).optional(),
+  args:z.union([z.record(z.string(),z.unknown()),z.string().max(8192)]).optional(),
 });
 export const mostLink = (path: string) =>
   `<${path}?action=context>; rel="service-desc"; type="application/json", <${path}>; rel="alternate"; type="text/event-stream", </mcp>; rel="service"; type="application/json"`;
@@ -111,6 +112,9 @@ export async function most(
     timeoutSeconds: 30, instructions: 'Use the latest cursor after draining hasMore. On timeout retry with the same cursor. On reset reload project data.',
   };
   const owner = manifest.role==='owner';
+  actions.tools = {...read('tools'), inspect:'?action=inspect&tool=<name>',
+    invoke:'?action=invoke&tool=<name>&args=<urlencoded JSON>',
+    ...(expanded ? {post:{href:path,actions:['tools','inspect','invoke']}} : {})};
   if (expanded) {
     actions.describe = {...read('describe'),params:['tool']};
     actions.call = {method:'POST',href:path,tools:available(owner),body:{action:'call',tool:'<name>',args:{}}};
@@ -139,6 +143,12 @@ export async function most(
   let result: unknown;
   const q = { projectId: id, cursor: a.page, limit: 30 };
   switch (a.action) {
+    case 'tools':
+    case 'inspect':
+    case 'invoke':
+      result=await mostCatalog(app,ctx,{channel:'most',scope:id,owner,expanded,
+        method:request.method==='POST'?'POST':'GET'},{...a,action:a.action},trace);
+      break;
     case 'describe':
     case 'call': {
       if (!expanded) throw new Fault(403,'PROJECT_SCOPE','Нужен расширенный доступ.');

@@ -743,8 +743,11 @@ test('MOST: negotiation, scopes, missed updates, duplicate writes, replay and re
 
 test('MOST draft: session-bound review, member attribution, replay, conflict and revocation', async () => {
   const owner=browser(), member=browser(), anon=browser();
-  for (const [client,login] of [[owner,'draft-owner'],[member,'draft-member']] as const)
-    await client.call('POST','/auth/signup',{login,name:login,password:'пароль-для-теста'});
+  for (const [client,login] of [[owner,'draft-owner'],[member,'draft-member']] as const) {
+    const password='пароль-для-теста';
+    await app.access.createUser({login,name:login,password});
+    await client.call('POST','/auth/login',{login,password});
+  }
   const {id}=await owner.call('POST','/projects',{name:'Черновики',requestId:'new'});
   const path='/most/'+id, device=path+'/device';
   const invite=await owner.call('POST','/projects/'+id+'/invites',{requestId:'invite'});
