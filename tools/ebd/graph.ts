@@ -78,8 +78,19 @@ export function analyze() {
           /^[A-Z]+ \//.test(n.name.text)) declare(n.name.text, 'http');
         if (ts.isCallExpression(n)) {
           const expr = n.expression;
-          if (expr.getText() === 'server.registerTool' && ts.isStringLiteral(n.arguments[0])) {
-            declare('MCP ' + n.arguments[0].text, 'mcp');
+          const first = n.arguments[0];
+          // MCP and MOST share handlers. Anchor each tool at its definition so
+          // calls in its callback belong to that tool, not the entire catalog.
+          if (file === 'src/project-tools.ts' && owner === 'projectTools' && expr.getText() === 'define') {
+            const property = first && ts.isObjectLiteralExpression(first) &&
+              first.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText() === 'name');
+            if (!property || !ts.isPropertyAssignment(property) || !ts.isStringLiteral(property.initializer))
+              throw new Error(`Нет имени инструмента в ${file}:${lineAt(n.getStart())}`);
+            const id = 'MCP ' + property.initializer.text;
+            edges.push({ from: owner, to: id, kind: 'call', label: 'define', file, line: lineAt(n.getStart()) });
+            declare(id, 'mcp');
+          } else if (expr.getText() === 'server.registerTool' && first && ts.isStringLiteral(first)) {
+            declare('MCP ' + first.text, 'mcp');
           } else if (owner) {
             calls.push({ owner, expr, at: { file, line: lineAt(expr.getStart()) } });
           }

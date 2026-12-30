@@ -31,7 +31,8 @@ const chatInput = z.union([
   z.strictObject({requestId, reindexId:z.uuid()}),
   z.strictObject({requestId, previousId:z.uuid().optional(), question:z.string().trim().min(1).max(300), materialId:z.uuid().optional()})
 ]);
-const marker = 'Инфобот · RAG';
+export const questionMarker = 'Инфобот · RAG';
+export const isChatJob = (description: unknown) => description === questionMarker || description === indexing;
 
 // A deleted or unlinked note disappears from graph.get(). Preserve the original
 // scope so the agent can stop instead of searching the whole project by accident.
@@ -89,7 +90,7 @@ export async function chat(db: Database, graph: Graph, token: string, session: (
           and t.fields->>'description'=$4 and t.fields->>'status'='done'
           and not exists (select 1 from edges a where a.from_id=t.id and a.relation='about' and a.to_id is distinct from $5::uuid)
           and ($5::uuid is null or exists(select 1 from edges a where a.from_id=t.id and a.relation='about' and a.to_id=$5))`,
-        [projectId,nodeId,previous,marker,focus??null]);
+        [projectId,nodeId,previous,questionMarker,focus??null]);
       const scope = parent && await chatScope(db,previous);
       if (!scope || scope.unavailable || scope.materialId !== focus)
         throw notFound('Выберите завершённый вопрос по тому же материалу.');
@@ -112,7 +113,7 @@ export async function chat(db: Database, graph: Graph, token: string, session: (
       const created = await once({
         requestId: (adding||reindex?'index-':'rag-')+input.requestId, op:'create',
         object:{ type:'task', title:adding||reindex?'Индексировать: '+(adding?input.material.title:materialTitle.slice(0,120)):input.question,
-          fields:{ description:adding||reindex?indexing:marker },
+          fields:{ description:adding||reindex?indexing:questionMarker },
           links:[
             ...(materialId?[{relation:'about',toId:materialId}]:[]),
             ...(previous?[{relation:'mentions',toId:previous}]:[])
@@ -140,7 +141,7 @@ export async function chat(db: Database, graph: Graph, token: string, session: (
        t.created_at as created,t.updated_at as updated
      from objects t join edges e on e.from_id=t.id and e.relation='routed_to' and e.to_id=$2
      where t.project_id=$1 and t.type='task' and t.deleted_at is null and t.fields->>'description'=$3
-     order by t.created_at desc limit 25`, [projectId,nodeId,marker]);
+     order by t.created_at desc limit 25`, [projectId,nodeId,questionMarker]);
   const status = await nodeStatus(db, ctx, projectId, nodeId);
   const worker = status.connection;
   return { name:project.name, projectId, nodeId, tasks, notes, indexes, submitted,

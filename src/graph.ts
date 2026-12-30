@@ -8,6 +8,7 @@ import { merge, same, type State } from './merge.ts';
 import { preset } from './preset.ts';
 import { card, type Row } from './card.ts';
 import { dispatch } from './nodes.ts';
+import { chatScope, infobotConfig, isChatJob, questionMarker } from './infobot.ts';
 export { card, type Row };
 
 type Link = { relation: string; toId: string };
@@ -53,7 +54,12 @@ const SORTS: Record<string, { key: string; dir: 'asc' | 'desc' }> = {
 
 export class Graph {
   db: Database; onWrite: () => void = () => {};
-  constructor(db: Database) { this.db = db; }
+  readonly #bot: ReturnType<typeof infobotConfig>;
+  constructor(db: Database, bot = infobotConfig()) { this.db = db; this.#bot = bot; }
+
+  #infobotNode(projectId: string) {
+    return projectId.toLowerCase() === this.#bot.projectId ? this.#bot.nodeId : undefined;
+  }
 
   // ---------- Чтение ----------
   async manifest(ctx: Ctx, projectId: string) {
@@ -63,7 +69,9 @@ export class Graph {
       (select count(*)::int from objects o where o.project_id = s.project_id and o.type = s.type and o.deleted_at is null) as count from schemas s where s.project_id = $1 order by s.type`, [projectId]);
     const views = await this.db.query<{ definition: ViewDef }>('select definition from views where project_id = $1 order by position', [projectId]);
     const skills = await this.db.query(`select id, title, fields->>'purpose' as purpose from objects where project_id = $1 and type = 'skill' and deleted_at is null order by title limit 50`, [projectId]);
+    const infobotNodeId = this.#infobotNode(projectId);
     return {
+      ...(infobotNodeId && { infobotNodeId }),
       projectId, name: p.name, icon:p.icon, description:p.description, demo: p.demo, preset: p.preset, selfMemberId: me.memberId, role: me.role,
       permissions: ['read', 'write', ...(me.role === 'owner' ? ['invite', 'manage_members', 'manage_schema', 'manage_skills', 'manage_sources'] : [])],
       schemaVersion: Math.max(...types.map(t => t.version)),
@@ -112,6 +120,8 @@ export class Graph {
     const sources = await this.db.query(`select s.*, s.source = any(p.trusted_sources) as trusted from sources s join projects p on p.id = s.project_id where s.object_id = $1 order by s.source`, [id]);
     const [f] = await this.db.query(`select mime, size, status, reason, jsonb_array_length(pages) as pages from attachments where object_id = $1`, [id]);
     return {
+      ...(this.#infobotNode(o.project_id) && o.type === 'task' && o.fields.description === questionMarker
+        ? { chatScope: await chatScope(this.db, o.id) } : {}),
       ...card(o), fields: o.fields, schemaVersion: o.schema_version, createdAt: iso(o.created_at),
       links: links.filter(l => l.outgoing).map(l => ({ relation: l.relation, toId: l.id, type: l.type, title: l.title })),
       incoming: links.filter(l => !l.outgoing).map(l => ({ relation: l.relation, fromId: l.id, type: l.type, title: l.title })),
@@ -203,7 +213,8 @@ export class Graph {
       const current = links.find(l => l.relation === 'routed_to')?.toId;
       if (op.op === 'dispatch') {
         if (o.fields.status === 'done' && op.nodeId) throw invalid('Сначала верните задачу в работу.', 'nodeId');
-        const route = await dispatch(tx, o, links, op.nodeId);
+        const bot = this.#infobotNode(o.project_id);
+        const route = await dispatch(tx, o, links, op.nodeId, bot ? { nodeId: bot, required: isChatJob(o.fields.description) } : undefined);
         if (current === route.links.find(l => l.relation === 'routed_to')?.toId) return { objectId: o.id, version: o.version, eventId: null };
         const fields = o.fields.status === 'doing' ? { ...o.fields, status: 'todo' } : o.fields;
         return this.#save(tx, channel, me, o, def, state, { ...state, fields, links: route.links },
@@ -310,6 +321,9 @@ export class Graph {
     return this.#save(tx, channel, me, o, await typeDef(tx, o.project_id, o.type), state, state, [{ path: `sources.${op.source}`, from: s.status, to }]);
   }
   async #save(tx: Sql, channel: Channel, me: Member, o: Row, def: TypeDef & { version: number }, before: Snapshot, after: Snapshot, extra: Change[] = []) {
+    if (o.type === 'task' && this.#infobotNode(o.project_id) && before.fields.description !== after.fields.description &&
+        (isChatJob(before.fields.description) || isChatJob(after.fields.description)) && after.links.some(l => l.relation === 'routed_to'))
+      throw invalid('Снимите назначение, прежде чем менять тип задания Инфобота.', 'fields.description');
     const id = (l: Link) => `${l.relation} ${l.toId}`;
     const added = after.links.filter(l => !before.links.some(b => id(b) === id(l))), removed = before.links.filter(l => !after.links.some(a => id(a) === id(l)));
     const changes: Change[] = [

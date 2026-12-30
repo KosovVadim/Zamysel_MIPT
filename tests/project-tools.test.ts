@@ -27,6 +27,14 @@ test('shared tools: project pinning, role, transport and MCP/JSON/HTML parity',a
     if(name==='members') assert.deepEqual(schema.inputSchema.properties.op.enum,['list']);
   }
   const invoke=(tool:string,args:object)=>send({action:'invoke',tool,args});
+  const node=await w.create(w.anna,'node','Редактор');
+  const context={mode:'context',id:node.objectId,budget:8000};
+  const packet=await ok(invoke('query',context));
+  assert.equal(packet.coverage.budget,8000);
+  const rpcContext=await mcp.get('query')!.execute({...context,projectId:w.projectId},'trace');
+  assert.deepEqual(packet,JSON.parse(JSON.stringify(rpcContext.data)));
+  assert.equal((await invoke('query',{...context,budget:64001})).status,422);
+  assert.equal((await invoke('query',{...context,mode:'list'})).status,422);
   assert.equal((await invoke('members',{op:'invite',requestId:'test'})).status,422);
   assert.equal((await invoke('query',{mode:'list',projectId:w.projectId})).status,422);
   assert.equal((await invoke('projects',{op:'list'})).status,422);
