@@ -30,7 +30,9 @@ function returnPath(value: string | null) {
   if (!url || url.origin !== 'https://local.invalid' || url.pathname !== '/') return '/';
   const consent = url.searchParams.get('oauth_request');
   if (consent && tokenFormat.test(consent)) return `/?oauth_request=${consent}`;
-  const route = /^#\/p\/([^/]+)(?:\/o\/([^/]+))?$/.exec(url.hash);
+  const most = url.searchParams.get('most');
+  if (most && isUuid(most)) return `/?most=${most}`;
+  const route = /^#\/p\/([^/]+)(?:\/o\/([^/]+)|\/(?:nodes|memory|graph))?$/.exec(url.hash);
   if (route && isUuid(route[1]) && (!route[2] || isUuid(route[2]))) return `/${url.hash}`;
   return '/';
 }

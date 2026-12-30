@@ -125,7 +125,10 @@ export const queryResponse = z.object({ items: z.array(z.union([searchItem, card
   weak: z.boolean().optional().describe('Совпадения слабые: ответа на вопрос, скорее всего, нет'), indexing: z.number().optional(), syncCursor: z.string().optional() });
 export const queueParams = z.strictObject({ nodeId: id.optional(), cursor: id.optional(), limit: limit.optional(),
   status: z.enum(['todo','doing','blocked','done','open']).optional() });
-export const contextParams = z.strictObject({ taskId: id.optional(), cursor: id.optional(), limit: limit.optional() });
+export const contextBudget = z.number().int().min(8000).max(64000)
+  .describe('Один пакет заданного размера в символах JSON, без курсора. Порядок материалов — задача, нода, проект.');
+export const contextParams = z.strictObject({ taskId: id.optional(), cursor: id.optional(), limit: limit.optional(),
+  budget: z.coerce.number().pipe(contextBudget).optional() });
 export const heartbeatInput = z.strictObject({
   kind: z.enum(['worker', 'nano']), state: z.enum(['idle', 'busy', 'error', 'stopped']),
 });
@@ -183,8 +186,7 @@ export const endpoints = {
   [`GET ${P}/queue`]: { summary: 'Очередь задач по нодам', query: queueParams,
     response: z.object({ items: z.array(card.extend({ nodeId: id.nullable(), nodeTitle: z.string().nullable() })), nextCursor: id.nullable() }) },
   [`GET ${P}/nodes/{id}/context`]: { summary: 'Профиль, общие и прикреплённые материалы ноды и её задачи',
-    query: contextParams.extend({ budget: z.coerce.number().int().min(8000).max(64000).optional()
-      .describe('Один пакет заданного размера в символах JSON, без курсора. Порядок материалов — задача, нода, проект.') }),
+    query: contextParams,
     response: z.object({ node: card, task: card.nullable(), items: z.array(card.extend({ scope: z.enum(['shared','node','task']),
       fileStatus: z.string().nullable(), excerpt: z.string().nullable() })), nextCursor: id.nullable(),
       coverage: z.object({ budget: z.number(), omitted: z.number(), shortened: z.array(id) }).optional() }) },

@@ -72,6 +72,11 @@ describe('интерфейс', { concurrency: 4 }, () => {
         await visitor.page.waitForSelector('.zero');
         assert.equal(await visitor.page.locator('[name=login]').count(), 0);
         await visitor.context.close();
+        await page.goto('/?signup=1');
+        await page.waitForSelector('form[aria-label="Регистрация"] [name=name]');
+        await page.goto('/#/p/' + w.demo.projectId + '/nodes');
+        await page.waitForSelector('form[aria-label="Вход"] [name=login]');
+        assert.equal((await context.cookies()).some(c => c.name === 'zamysel_session'), false);
         await page.goto('/?login=1');
         await page.click('button:text-is("Регистрация")');
         await page.fill('[name=name]', 'Новый пользователь');

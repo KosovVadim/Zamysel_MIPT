@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Ctx } from './access.ts';
-import { heartbeatInput, appearance, Fault, filters, LIMITS, operations, queryRequest, queueParams, typeDef } from './contract.ts';
+import { contextBudget, heartbeatInput, appearance, Fault, filters, LIMITS, operations, queryRequest, queueParams, typeDef } from './contract.ts';
 import { nodeStatus, nodeList, queue, nodeContext } from './nodes.ts';
 import type { App } from './app.ts';
 
@@ -69,10 +69,12 @@ export function createMcp(app: App, ctx: Ctx, note: (tool: string, code: string)
   }));
   server.registerTool('query', {
     title: 'Найти и прочитать', annotations: read,
-    description: `Чтение. mode=search — поиск по смыслу (text; без projectId ищет во всех проектах пользователя), по умолчанию ${LIMITS.search} результатов. mode=list — структурный список (projectId, view или filters, sort). mode=get — карточка целиком со связями и источниками (projectId, id). mode=graph — граф проекта. mode=nodeStatus — состояние ноды по id. mode=nodes — ноды и нагрузка. mode=queue — очередь ноды: nodeId (none — без ноды), status; задачи человека бери через mode=list, у него есть syncCursor. mode=context — профиль и материалы (id ноды, при необходимости taskId), поля материалов сокращены до 240 символов. mode=history — кто, когда, через какой канал и что поменял, от новых к старым (projectId, при необходимости id объекта). mode=schema — поля и связи типа (projectId, type). degraded=true — поиск по смыслу недоступен, найдены только совпадения по словам. weak=true — близкого ответа, скорее всего, нет. checkedAt у источника — дата последней УСПЕШНОЙ проверки; status=unverified значит, что более поздняя проверка не удалась и показана та последняя версия.`,
-    inputSchema: z.strictObject({ ...queryRequest.shape, nodeId: queueParams.shape.nodeId, status: queueParams.shape.status, taskId: projectId.optional(), mode: z.enum(['search', 'list', 'get', 'schema', 'graph', 'nodeStatus', 'nodes', 'queue', 'context', 'history']), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
+    description: `Чтение. mode=search — поиск по смыслу (text; без projectId ищет во всех проектах пользователя), по умолчанию ${LIMITS.search} результатов. mode=list — структурный список (projectId, view или filters, sort). mode=get — карточка целиком со связями и источниками (projectId, id). mode=graph — граф проекта. mode=nodeStatus — состояние ноды по id. mode=nodes — ноды и нагрузка. mode=queue — очередь ноды: nodeId (none — без ноды), status; задачи человека бери через mode=list, у него есть syncCursor. mode=context — профиль и материалы (id ноды, при необходимости taskId), по умолчанию поля материалов сокращены до 240 символов. Передай budget от 8000 до 64000 для одного пакета с полными полями в пределах лимита, без cursor. mode=history — кто, когда, через какой канал и что поменял, от новых к старым (projectId, при необходимости id объекта). mode=schema — поля и связи типа (projectId, type). degraded=true — поиск по смыслу недоступен, найдены только совпадения по словам. weak=true — близкого ответа, скорее всего, нет. checkedAt у источника — дата последней УСПЕШНОЙ проверки; status=unverified значит, что более поздняя проверка не удалась и показана та последняя версия.`,
+    inputSchema: z.strictObject({ ...queryRequest.shape, nodeId: queueParams.shape.nodeId, status: queueParams.shape.status, taskId: projectId.optional(), budget: contextBudget.optional(), mode: z.enum(['search', 'list', 'get', 'schema', 'graph', 'nodeStatus', 'nodes', 'queue', 'context', 'history']), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
   }, a => run('query', randomUUID(), async () => {
     const { id, type, mode, ...q } = a;
+    if (q.budget !== undefined && mode !== 'context')
+      throw new Fault(422, 'VALIDATION', 'Лимит символов доступен только для контекста ноды.', { path: 'budget' });
     if (mode === 'graph') return {data:await graph.map(ctx,need(a.projectId,'projectId',mode)),text:'Граф проекта.'};
     if (mode === 'nodeStatus') return {data:await nodeStatus(graph.db,ctx,need(a.projectId,'projectId',mode),need(id,'id',mode)),text:'Состояние ноды.'};
     if (mode === 'nodes' || mode === 'queue' || mode === 'context') {

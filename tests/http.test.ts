@@ -148,6 +148,14 @@ test('A07 и A14: приглашение, задача от агента, ста
   const packet = await b.call('query', { projectId: project.id, mode: 'context', id: node.objectId, taskId: r.objectId });
   assert.equal(packet.items[0].excerpt, 'при');
   assert.deepEqual(packet, await boris.call('GET', `${P}/nodes/${node.objectId}/context?taskId=${r.objectId}`));
+  const bounded = { projectId: project.id, mode: 'context', id: node.objectId, taskId: r.objectId, budget: 8000 };
+  const compact = await b.call('query', bounded);
+  assert.equal(compact.coverage.budget, 8000);
+  assert.deepEqual(compact, await boris.call('GET', `${P}/nodes/${node.objectId}/context?taskId=${r.objectId}&budget=8000`));
+  await assert.rejects(b.call('query', { ...bounded, cursor: r.objectId }), { code: 'VALIDATION' });
+  await assert.rejects(b.call('query', { ...bounded, mode: 'queue' }), { code: 'VALIDATION' });
+  for (const budget of [7999, 64001])
+    assert.ok((await b.client.callTool({ name: 'query', arguments: { ...bounded, budget } })).isError);
   await anna.call('DELETE', `${P}/members/${borisId}`);
   await assert.rejects(b.call('query', { projectId: project.id, mode: 'context', id: node.objectId }), { code: 'NOT_FOUND' });
   await assert.rejects(b.call('sync', { projectId: project.id, cursor: got.nextCursor, filters: mine }), { code: 'NOT_FOUND' });

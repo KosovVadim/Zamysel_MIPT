@@ -116,6 +116,45 @@ test('Инфобот, темы, цитаты, уточнение, общий к�
     await page.goBack();
     const material = (await h.graph.list(h.anna,{mode:'list',projectId:h.projectId,filters:{types:['shared_context']}})).items[0];
     assert.ok((await h.graph.get(h.anna,h.projectId,material.id)).links.some(l=>l.toId===objectId&&l.relation==='context'));
+    // Прямые ссылки оставляют обычные три вкладки и не меняют сохранённый раздел.
+    const projectUrl = origin+'/#/p/'+h.projectId;
+    await page.goto(projectUrl+'/memory');
+    const record = page.locator('.records a[href$="'+material.id+'"]');
+    await record.waitFor();
+    await page.locator('.records a[href$="'+nodeId+'"]').waitFor();
+    assert.equal(await page.locator('.segments button').count(),3);
+    await page.reload();
+    await record.press('Enter');
+    await page.locator('.card h1').waitFor();
+    await page.reload();
+    await page.locator('.card h1').waitFor();
+    await page.goBack();
+    await record.waitFor();
+    await page.locator('.records .toolbar button').press('Enter');
+    await page.locator('.sheet [name=body]').waitFor();
+    await page.goBack();
+    await page.goto(projectUrl+'/nodes');
+    await page.locator('.fleet .worker-link').filter({hasText:'На связи'}).waitFor();
+    await page.locator('.fleet .job-name').filter({hasText:'А когда?'}).waitFor();
+    assert.equal(await page.evaluate(id=>localStorage.getItem('view:'+id),h.projectId),'tasks');
+    await tasks.press('Enter');
+    await entry.first().waitFor();
+    assert.equal(page.url(),projectUrl);
+    assert.equal(await page.locator('.fleet').count(),0);
+    await page.goto(projectUrl+'/graph');
+    const graph = page.getByRole('dialog',{name:'Граф знаний'});
+    await graph.locator('.graph-node').first().waitFor();
+    await page.reload();
+    await graph.getByRole('button',{name:'Заметка · Регламент'}).press('Enter');
+    await page.locator('.card h1').waitFor();
+    await page.reload();
+    await page.locator('.card h1').waitFor();
+    await page.goBack();
+    await graph.locator('.graph-node').first().waitFor();
+    await graph.getByRole('button',{name:'Закрыть',exact:true}).press('Enter');
+    await graph.waitFor({state:'hidden'});
+    assert.equal(page.url(),projectUrl);
+    await entry.first().waitFor();
     // Rejected submissions are limited per IP without consuming either shared quota.
     const post = (ip:number,key:string,reindexId:string)=>app.fetch(new Request(origin+'/infobot',{
       method:'POST',headers:{origin,'Content-Type':'application/json','X-Chat-Key':key},

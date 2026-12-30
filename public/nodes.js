@@ -161,7 +161,9 @@ export function fleet(p, { call, mutate, sheet, back, edit, openObject, pull, ke
     }, e => { error.textContent = e.message; });
     const load = async () => {
       try {
-        const all = await nodes(), active = all.filter(n => n.fields.state === 'active');
+        const bot = p.manifest.infobotNodeId;
+        const chatJob = ['Инфобот · RAG', 'Инфобот · Индексация'].includes(task.fields.description);
+        const all = await nodes(), active = all.filter(n => n.fields.state === 'active' && (!bot || (n.id === bot) === chatJob));
         const prev = task.nodeId ?? task.links?.find(l => l.relation === 'routed_to')?.toId;
         box.replaceChildren(...(active.length ? [
           button('Подобрать автоматически', assign('auto'), 'main', 'route'),

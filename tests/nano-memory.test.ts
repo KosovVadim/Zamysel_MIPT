@@ -173,6 +173,8 @@ test('Nano · нет подтверждения при пустом индекс
     const result=await ask('bad-'+reply,'Какой фон афиши?',[posters]);
     assert.equal(result.mode,'insufficient');
     assert.doesNotMatch(result.answer,/красный|синий/);
+    assert.deepEqual(result.sources,[]);
+    assert.equal(result.chars,0);
   }
   calls.reply='1';
   const synonym=await ask('ok','Как оформлен плакат?',[posters]);
@@ -192,7 +194,14 @@ test('Nano · объём архива и уточнение вычисляютс
   const more=await ask('archive2','А для 18?',docs,false,{previous:{id:'archive',question}});
   assert.equal(more.previousId,'archive');
   assert.match(more.answer,/98 ГБ/);
-  assert.equal((await ask('missing',question,[profile],true)).mode,'insufficient');
+  const missing=await ask('missing',question,[profile],true);
+  assert.equal(missing.mode,'insufficient');
+  assert.deepEqual(missing.sources,[]);
+  assert.equal(missing.chars,0);
+  const invalid=await ask('overflow',question,[reserve,note('Ошибка','Лекция 90 минут. 9999999999999999 ГБ/ч.')]);
+  assert.equal(invalid.mode,'insufficient');
+  assert.match(invalid.answer,/Проверьте значения/);
+  assert.deepEqual(invalid.sources,[]);
   assert.equal((await ask('missing-rate',question,[reserve,note('Tmp','Лекция 90 минут. Объём архива 300 ГБ.')])).mode,'insufficient');
   assert.equal((await ask('wrong-rate',question,[reserve,note('Tmp','Лекция 90 минут. За 2 часа получаются 6 ГБ.')])).mode,'insufficient');
   const raw={id:'raw',question:'Сколько места нужно для 10 лекций без резерва?'};
@@ -202,6 +211,11 @@ test('Nano · объём архива и уточнение вычисляютс
   const conflict=await ask('conflict',question,[...docs,note('Проект','Резерв 15%.')]);
   assert.equal(conflict.mode,'insufficient');
   assert.match(conflict.answer,/расходятся/);
+  assert.deepEqual(conflict.sources.map((s:{id:string})=>s.id).sort(),['Политика архива','Проект']);
+  assert.deepEqual(conflict.answer.match(/\[\d+\]/g),['[1]','[2]']);
+  const same=await ask('one-conflict',question,[profile,note('Черновик','Резерв 15%. Резерв 20%.')]);
+  assert.deepEqual(same.sources.map((s:{id:string})=>s.id),['Черновик']);
+  assert.deepEqual(same.answer.match(/\[\d+\]/g),['[1]']);
   assert.equal(calls.prompts.length,0);
 });
 
