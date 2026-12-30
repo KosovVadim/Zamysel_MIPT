@@ -13,7 +13,7 @@ export function draftGuide(path: string, user: { pairingId: string; role: string
     'Для правки добавь id и version из карточки и передай только изменяемые поля. Текст заменяется целиком. Один черновик на ссылку.</p>';
 }
 
-const draft = z.strictObject({
+export const draft = z.strictObject({
   type:z.enum(['task','note']), title:z.string().trim().min(1).max(300).optional(),
   id:z.uuid().optional(), version:z.string().regex(/^[1-9]\d{0,8}$/).optional(),
   text:z.string().min(1).max(6000).optional(), result:z.string().min(1).max(6000).optional(),
@@ -28,15 +28,8 @@ export async function mostDraft(app: App, project: string, session: string | und
   const parsed = input.safeParse(body);
   if (!parsed.success || !z.uuid().safeParse(pairing).success) throw invalid();
   const {action, draft:d} = parsed.data;
-  const {type,id,version,title,text,...fields} = d;
-  if (!!id !== !!version || (!id && !title) || (type==='note' && Object.keys(fields).length)) throw invalid();
-  const values = {...fields,...(text ? {[type==='note'?'body':'description']:text} : {})};
-  if (!title && !Object.keys(values).length) throw invalid();
-  const change = {...(title ? {title} : {}), fields:values};
-  const requestId = sha(JSON.stringify(['most-draft',pairing,d]));
-  const op = operation.safeParse(id ? {requestId,op:'patch',objectId:id,baseVersion:Number(version),patch:change}
-    : {requestId,op:'create',object:{type,...change}});
-  if (!op.success) throw invalid();
+  const {type,id,version} = d;
+  const {change,op} = draftOperation(d,pairing);
 
   // A pairing ID is a public reference. Only the original approving session can save.
   const check = async (sql: Sql, lock: boolean) => {
@@ -60,7 +53,20 @@ export async function mostDraft(app: App, project: string, session: string | und
     if (current && current.version !== Number(version)) throw new Fault(409,'CONFLICT','Карточка изменилась. Запросите новый черновик.');
     return {actor,type,current:current?.title,change};
   }
-  const {results:[saved]} = await app.graph.mutate(ctx,project,[op.data],trace,async tx=>{await check(tx,true);});
+  const {results:[saved]} = await app.graph.mutate(ctx,project,[op],trace,async tx=>{await check(tx,true);});
   if (!saved.ok) throw new Fault(saved.status,saved.error.code,saved.error.message);
   return saved;
+}
+
+export function draftOperation(d: z.infer<typeof draft>, pairing: string) {
+  const {type,id,version,title,text,...fields} = d;
+  if (!!id !== !!version || (!id && !title) || (type==='note' && Object.keys(fields).length)) throw invalid();
+  const values = {...fields,...(text ? {[type==='note'?'body':'description']:text} : {})};
+  if (!title && !Object.keys(values).length) throw invalid();
+  const change = {...(title ? {title} : {}), fields:values};
+  const requestId = sha(JSON.stringify(['most-draft',pairing,d]));
+  const op = operation.safeParse(id ? {requestId,op:'patch',objectId:id,baseVersion:Number(version),patch:change}
+    : {requestId,op:'create',object:{type,...change}});
+  if (!op.success) throw invalid();
+  return {change,op:op.data};
 }
