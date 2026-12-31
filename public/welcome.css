@@ -282,38 +282,11 @@
 
 @media (min-width:960px) {
   .welcome:not(.pairing) {
-    box-sizing:border-box;
-    width:376px;
-    height:fit-content;
-    max-height:calc(100dvh - 40px);
-    padding:16px 20px 18px;
-    border:1px solid color-mix(in srgb,var(--ink) 9%,transparent);
-    border-radius:24px;
-    background:var(--bg,#f6f6f6);
-    font-size:14px;
+    width:460px; max-width:calc(100vw - 48px); height:min(730px, 100dvh - 48px);
+    padding:20px 28px 18px;
   }
-  .welcome:not(.pairing) > * {flex-shrink:0}
-  .welcome:not(.pairing) header {min-height:34px}
-  .welcome:not(.pairing) button:not(.action) {min-width:34px;min-height:34px}
-  .welcome:not(.pairing) header button:not(.action) {width:34px;height:34px;font-size:21px}
-  .welcome:not(.pairing) header .icon {width:19px;height:19px}
-  .welcome:not(.pairing) section {padding:4px 0 18px}
-  .welcome:not(.pairing) .welcomeArt {height:clamp(78px,13dvh,114px);margin:0 auto 10px}
-  .welcome.choosing:not(.pairing) .welcomeArt {margin:12px auto 0}
-  .welcome:not(.pairing) h1 {font-size:20px;margin:0}
-  .welcome.choosing:not(.pairing) h1 small {font-size:14px}
-  .welcome:not(.pairing) section p {font-size:14px;margin-top:8px;max-width:300px}
-  .welcome:not(.pairing) footer {gap:6px;min-height:0}
-  .welcome:not(.pairing) :is(.action,.choice,select,.welcomeAddress) {
-    height:42px;min-height:42px;font-size:14px;border-radius:15px;
-  }
-  .welcome:not(.pairing) button.choice {padding:0 18px;box-shadow:none}
-  .welcome:not(.pairing) .choice span {width:8px;height:8px;border-width:1.6px 1.6px 0 0}
-  .welcome:not(.pairing) :is(.manualMcp,.later) {font-size:13px}
-  .welcome:not(.pairing) .codeRow {width:288px;margin-top:16px;gap:8px}
-  .welcome:not(.pairing) .codeRow>div {height:46px;border-radius:14px;padding:0 7px}
-  .welcome:not(.pairing) .codeRow span {font-size:20px}
-  .welcome:not(.pairing) .codeRow span:empty:after {width:6px;height:6px}
-  .welcome:not(.pairing) section small:empty {display:none}
-  #inviteHelp {top:max(60px,50dvh - 145px);right:calc(50vw - 168px);max-height:calc(100dvh - 90px)}
+  .welcome:not(.pairing) header button {width:48px;height:48px;min-height:48px}
+  .welcome:not(.pairing) .welcomeArt {height:clamp(112px,22dvh,185px)}
+  .welcome:not(.pairing) .action {min-height:52px;height:54px}
+  #inviteHelp {top:max(102px,50dvh - 287px);right:calc(50vw - 202px)}
 }
