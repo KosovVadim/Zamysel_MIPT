@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.ts",
+    "jira:local": "node --env-file-if-exists=.env scripts/jira-local.ts",
     "worker": "node --env-file-if-exists=.env.worker scripts/worker.ts",
     "dev": "node --env-file-if-exists=.env --watch src/server.ts",
     "typecheck": "tsc",

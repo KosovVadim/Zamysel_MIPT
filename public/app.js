@@ -1203,6 +1203,10 @@ function openProject(id, depth, onboard = false, railPosition = null, section) {
             'Пригласить участника',
           ),
         h('button', { class: 'row', onclick: settings }, icon('node'), 'Подключить ассистента'),
+        p.manifest.views.some(v => v.id === 'nodes') && h('button', { class: 'row', onclick: () => {
+          history.replaceState(history.state, '', '#/p/' + id + '/nodes');
+          choose(p.manifest.views.find(v => v.id === 'nodes'));
+        } }, icon('graph'), 'Ноды проекта'),
       ),
     );
   };

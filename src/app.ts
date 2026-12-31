@@ -17,6 +17,8 @@ import type { Embedder } from './embeddings.ts';
 import { Files } from './files.ts';
 import { chat, infobotConfig } from './infobot.ts';
 import { Graph } from './graph.ts';
+import { jiraFleet } from './jira.ts';
+import { projectRuns } from './runs.ts';
 import { createMcp } from './mcp.ts';
 import { nodeList, queue, nodeContext, heartbeat, nodeStatus } from './nodes.ts';
 import { OAuth } from './oauth.ts';
@@ -43,6 +45,8 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       {channel:'most',scope:project,owner:false,expanded:false,method:'GET'},
       {action:'invoke',...call},trace);
   });
+  const runs = projectRuns(graph);
+  const jira = jiraFleet(graph, origin);
   const events = deadlineEvents(o.db,o.secret,o.eventSender);
   const social = new SocialSignIn(o.db, access, origin, o.socialSignIn ?? {}, o.providerFetch);
   const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
@@ -54,9 +58,12 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     return p;
   };
 
-  function reportNode(ctx:Ctx, projectId:string, nodeId:string, signal:Parameters<typeof heartbeat>[4]) {
+  async function reportNode(ctx:Ctx, projectId:string, nodeId:string, signal:Parameters<typeof heartbeat>[4]) {
     rate('heartbeat:' + ctx.userId, 120, 60);
-    return heartbeat(o.db,ctx,projectId,nodeId,signal);
+    const result = await heartbeat(o.db,ctx,projectId,nodeId,signal);
+    if (result.active && signal.kind==='worker' && signal.state==='idle' && nodeId!==bot.nodeId)
+      await runs.reconcile(ctx,projectId,nodeId);
+    return result;
   }
   const handlers: Record<EndpointKey, (c: Call) => Promise<unknown>> = {
     'GET /auth/providers': async () => ({ providers: social.enabled() }),
@@ -89,6 +96,12 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     'POST /invites/accept': c => access.acceptInvite(c.ctx, c.b.token),
     'POST /query': c => c.b.mode === 'search' ? search.search(c.ctx, c.b) : graph.list(c.ctx, c.b),
     'GET /projects/{projectId}/nodes': c => nodeList(o.db, c.ctx, c.p.projectId, c.q),
+    'GET /projects/{projectId}/jira': c => jira.dashboard(c.ctx,c.p.projectId,c.q.job),
+    'POST /projects/{projectId}/jira': c => jira.act(c.ctx,c.p.projectId,c.b),
+    'POST /projects/{projectId}/runs': c => runs.start(c.ctx,c.p.projectId,c.b),
+    'GET /projects/{projectId}/runs': c => runs.list(c.ctx,c.p.projectId,c.q),
+    'GET /projects/{projectId}/runs/{id}': c => runs.get(c.ctx,c.p.projectId,c.p.id),
+    'POST /projects/{projectId}/runs/{id}/control': c => runs.control(c.ctx,c.p.projectId,c.p.id,c.b),
     'GET /projects/{projectId}/nodes/{id}/status': c => nodeStatus(o.db, c.ctx, c.p.projectId, c.p.id),
     'POST /projects/{projectId}/nodes/{id}/heartbeat': c => reportNode(c.ctx,c.p.projectId,c.p.id,c.b),
     'GET /projects/{projectId}/queue': c => queue(o.db, c.ctx, c.p.projectId, c.q),
@@ -715,7 +728,7 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
     if (meta.op !== 'static') log({ op: meta.op, status: response.status, code: meta.code, ms: Math.round(performance.now() - started), bytes: meta.bytes, traceId: meta.traceId });
     return response;
   }
-  const app = { jobs, db: o.db, origin, access, graph, search, files, oauth, events, fetch, createProject, reportNode };
+  const app = { jobs, runs, db: o.db, origin, access, graph, search, files, oauth, events, fetch, createProject, reportNode };
   return app;
 }
 type Meta = { traceId: string; op: string; code: string; ip: string; bytes?: number };

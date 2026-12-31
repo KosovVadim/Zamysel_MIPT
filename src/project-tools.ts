@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Ctx } from './access.ts';
-import { contextBudget, heartbeatInput, appearance, Fault, filters, LIMITS, operations, queryRequest, queueParams, typeDef } from './contract.ts';
+import { contextBudget, heartbeatInput, appearance, Fault, filters, LIMITS, operations, queryRequest, queueParams, runControl, runInput, runParams, typeDef } from './contract.ts';
 import { nodeStatus, nodeList, queue, nodeContext } from './nodes.ts';
 import type { App } from './app.ts';
 
@@ -61,8 +61,11 @@ export function projectTools(app:App, ctx:Ctx, audience:Audience) {
       seen:['write','отметить прочитанным до seq'],
       extendSchema:['owner','расширить тип (type, definition)'],
       setTrustedSources:['owner','заменить список sources'],
+      startRun:['write','совместная работа над идеей (run с 2–12 поручениями и необязательным итогом synthesis)'],
+      controlRun:['write','остановить запуск или повторить заблокированные поручения (runId, control)'],
       heartbeat:['write','состояние исполнителя (nodeId, signal)']
-    }), nodeId:projectId.optional(), signal:heartbeatInput.optional(), projectId: projectId.optional(), name: appearance.name.optional(),
+    }), run:runInput.optional(), runId:z.uuid().optional(), control:runControl.optional(),
+      nodeId:projectId.optional(), signal:heartbeatInput.optional(), projectId: projectId.optional(), name: appearance.name.optional(),
       description: appearance.description.optional(), icon: appearance.icon.optional(), preset: z.enum(['osp']).optional(), requestId: z.string().min(1).max(100).optional(), cursor: z.string().max(1000).optional(),
       seq: z.number().int().min(0).max(2 ** 31 - 1).optional(), type: z.string().max(60).optional(), definition: typeDef.optional(), sources: z.array(z.string().trim().min(1).max(120)).max(50).optional() }),
   }, async a => {
@@ -72,6 +75,8 @@ export function projectTools(app:App, ctx:Ctx, audience:Audience) {
     if (a.op === 'create') { const data = await app.createProject(ctx, { name: need(a.name, 'name', a.op), description: a.description, icon: a.icon, preset: a.preset, requestId: need(a.requestId, 'requestId', a.op) }); return { data, text: `Проект «${data.name}» создан.` }; }
     if (a.op !== 'list') {
       const id = need(a.projectId, 'projectId', a.op);
+      if (a.op === 'startRun') return {data:await app.runs.start(ctx,id,need(a.run,'run',a.op)),text:'Совместная работа запланирована.'};
+      if (a.op === 'controlRun') return {data:await app.runs.control(ctx,id,need(a.runId,'runId',a.op),need(a.control,'control',a.op)),text:'Состояние запуска обновлено.'};
       if (a.op === 'heartbeat') return {data:await app.reportNode(ctx,id,need(a.nodeId,'nodeId',a.op),need(a.signal,'signal',a.op)),text:'Сигнал исполнителя записан.'};
       if (a.op === 'seen') return { data: await access.seen(ctx, id, need(a.seq, 'seq', a.op)), text: 'Новости отмечены прочитанными.' };
       if (a.op === 'setTrustedSources') return { data: await access.setTrustedSources(ctx, id, need(a.sources, 'sources', a.op)), text: 'Список доверенных источников сохранён.' };
@@ -94,6 +99,8 @@ export function projectTools(app:App, ctx:Ctx, audience:Audience) {
       nodeStatus:['extendedRead','состояние ноды по id'],
       nodes:['extendedRead','список нод'],
       queue:['extendedRead','очередь по nodeId'],
+      runs:['extendedRead','совместная работа по проекту или материалу (id материала)'],
+      run:['extendedRead','статус и результаты совместной работы по id запуска'],
       context:['extendedRead','материалы ноды по id'],
       history:['read','история проекта или объекта по id']
     }), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
@@ -102,6 +109,12 @@ export function projectTools(app:App, ctx:Ctx, audience:Audience) {
     if (q.budget !== undefined && mode !== 'context')
       throw new Fault(422, 'VALIDATION', 'Лимит символов доступен только для контекста ноды.', { path: 'budget' });
     if (mode === 'graph') return {data:await graph.map(ctx,need(a.projectId,'projectId',mode)),text:'Граф проекта.'};
+    if (mode === 'run') return {data:await app.runs.get(ctx,need(a.projectId,'projectId',mode),need(id,'id',mode)),text:'Ход работы нод.'};
+    if (mode === 'runs') {
+      const page = runParams.safeParse({sourceId:id,cursor:q.cursor,limit:q.limit});
+      if (!page.success) throw new Fault(422,'VALIDATION','Проверьте id, курсор и лимит от 1 до 50.');
+      return {data:await app.runs.list(ctx,need(a.projectId,'projectId',mode),page.data),text:'Список запусков.'};
+    }
     if (mode === 'nodeStatus') return {data:await nodeStatus(graph.db,ctx,need(a.projectId,'projectId',mode),need(id,'id',mode)),text:'Состояние ноды.'};
     if (mode === 'nodes' || mode === 'queue' || mode === 'context') {
       const projectId = need(a.projectId, 'projectId', mode);

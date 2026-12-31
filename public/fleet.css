@@ -178,3 +178,56 @@ textarea.worker-file { font: .78rem/1.6 var(--mono); white-space:pre-wrap; overf
   .worker-cmd input { font-size:.76rem; }
   .worker-wizard textarea.worker-file { font-size:.76rem; }
 }
+
+/* Поручения и итог остаются в стандартных окнах и карточках проекта. */
+.fleet-actions { flex-wrap:wrap; }
+.fleet .panel:has(.run-list) { margin-bottom:16px; }
+.run-list .skeleton { margin:10px 16px; }
+.run-row, .run-bar, .run-meter, .run-form .run-toggle { display:flex; gap:10px; align-items:center; }
+.run-row { width:100%; min-width:0; text-align:left; overflow-wrap:anywhere; }
+.run-row > div { flex:1; min-width:0; }
+.run-row small { display:block; font-size:.8rem; color:var(--muted); line-height:1.45; margin-top:3px; }
+.run-row .badge { max-width:42%; }
+.run-form, .run-report { overflow-wrap:anywhere; }
+.run-form > *, .run-fields > *, .run-bar > *, .run-report > * { min-width:0; }
+.run-form .run-toggle { cursor:pointer; min-height:44px; }
+.run-form .run-toggle input { flex:none; margin:0; width:19px; height:19px; }
+.run-materials { max-height:16rem; overflow:auto; }
+.run-bar { justify-content:space-between; flex-wrap:wrap; }
+.run-bar > strong { display:flex; align-items:center; gap:8px; }
+.run-bar > strong .icon { width:20px; }
+.run-bar > .input { width:auto; max-width:100%; }
+.run-hint { color:var(--muted); line-height:1.5; font-size:.87rem; }
+.run-plan { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.run-entry { padding:12px 12px 3px; background:var(--bg); border-radius:20px; }
+.sheet .run-entry .input { background-color:var(--surface); }
+.run-entry details { margin-inline:8px; }
+.run-entry summary { color:var(--muted); font-size:.85rem; }
+.run-entry details textarea { margin-bottom:9px; }
+.run-fields { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) auto; align-items:center; gap:6px; }
+.run-fields > .input { font-size:1rem; }
+.run-fields select { text-overflow:ellipsis; }
+.run-fields .icon-btn { color:var(--muted); }
+.run-form .run-submit { position:sticky; bottom:-20px; padding:10px 0 20px; margin-bottom:-20px; background:var(--surface); border-top:1px solid var(--line); }
+.run-form .run-submit::before { content:''; position:absolute; inset:-17px 0 auto; height:16px; pointer-events:none; background:linear-gradient(transparent,var(--surface)); }
+.run-form :is(input,textarea,select,button,summary) { scroll-margin-bottom:96px; }
+.run-form .run-submit > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.run-submit .error { margin-bottom:8px; }
+.run-submit .btn { min-width:38%; flex:none; }
+.run-stage { padding:12px; border-radius:18px; background:var(--bg); margin-top:8px; }
+.run-stages .run-stage:first-child { margin-top:0; }
+.run-stage .run-row { border:none; padding:0; min-height:44px; background:none; }
+.run-stage .run-row:hover strong { text-decoration:underline; }
+.run-stage .text { margin-top:8px; font-size:.92rem; max-height:12rem; overflow:auto; }
+.run-stage > .btn { margin-top:8px; }
+.run-meter { font-size:.88rem; color:var(--muted); }
+.run-meter progress { flex:1; min-width:0; height:8px; accent-color:var(--green); }
+@media (max-width:32rem) {
+  .run-fields { grid-template-columns:minmax(0,1fr) auto; }
+  .run-fields select { grid-row:2; grid-column:1 / -1; }
+  .run-bar > .input { width:100%; }
+  .run-row { flex-wrap:wrap; gap:6px; }
+  .run-row > div { flex-basis:70%; }
+  .run-row .badge { max-width:100%; margin-left:30px; }
+  .run-row > .icon { width:24px; }
+}

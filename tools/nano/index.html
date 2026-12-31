@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Замысел · Медиатека</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f8;color:#18203a;font:15px/1.5 system-ui}
+main{max-width:1180px;margin:auto;padding:0 4% 44px}header,.row,form,nav{display:flex;align-items:center;gap:12px}
+header{height:78px;border-bottom:1px solid #dddfea}header strong{font-size:21px;letter-spacing:-.7px}a{color:#4b45c5;text-decoration:none;font-weight:600}
+.push{margin-left:auto}small,label{color:#616982;font-size:13px}h1{font-size:clamp(28px,4vw,42px);letter-spacing:-1.6px;margin:26px 0 16px}
+h2{font-size:19px;margin:0 0 16px}nav{background:#192340;color:white;border-radius:18px;padding:22px 26px;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap}
+nav small{display:block;color:#bbc6de;margin-top:3px}nav i{color:#80e7c2;font-style:normal}
+section{display:grid;grid-template-columns:1.04fr 1fr;gap:18px}article{background:white;border:1px solid #e0e3ed;border-radius:18px;padding:24px;min-width:0}
+p{margin:8px 0 18px}.ask{background:#efedff;padding:13px 17px;border-radius:15px 15px 3px 15px;margin-left:10%;width:fit-content;margin-left:auto}
+b.big{display:block;font-size:42px;letter-spacing:-2px;line-height:1.3}
+.bar{display:flex;height:13px;border-radius:9px;overflow:hidden;background:#e1dbff;margin:14px 0 6px}
+.bar span{background:#6555df}form{margin-top:22px}button,input,select{font:inherit;border:1px solid #dfe1ec;border-radius:10px;padding:10px;background:white;color:inherit;min-width:0}
+input{flex:1}button{background:#5546d4;color:white;cursor:pointer}button:disabled{opacity:.55}
+details{border-top:1px solid #e5e6ed;padding:13px 0}summary{cursor:pointer;font-weight:600}
+details p{font-size:14px;color:#505976;margin-bottom:6px}details small{display:block;margin:4px 0}
+#state{color:#087958}#error{color:#b43c28}footer{margin-top:20px}select{max-width:58%}
+@media(max-width:800px){section{grid-template-columns:1fr}nav i{display:none}article{padding:16px}.row{flex-wrap:wrap}select{max-width:100%}header small{display:none}}
+</style>
+<main>
+<header><strong>◈ Физтех.Замысел</strong><small> / Медиатека</small><a class="push" id="project" target="_blank" rel="noopener">Открыть проект ↗</a></header>
+<div class="row"><h1>Архив лекций</h1><select class="push" aria-label="История запусков" id="historyList"></select></div>
+<nav id="flow"></nav>
+<section>
+<article><h2>Чат с Инфоботом</h2>
+<p class="ask" id="question"></p>
+<div class="row"><strong>Инфобот</strong><small id="state" role="status"></small></div>
+<b class="big" id="total"></b><div id="answer"></div>
+<div class="bar"><span id="usage"></span></div>
+<div class="row"><small id="raw"></small><small class="push" id="extra"></small></div>
+<form><input aria-label="Вопрос об архиве" required maxlength="175" value="Сколько места нужно для 24 лекций?"><button>Отправить ↑</button></form>
+<small>Измените число лекций для нового расчёта.</small>
+<div id="error" role="alert"></div>
+</article>
+<article><div class="row"><h2>Поиск по материалам</h2><small class="push">RAG · Nano</small></div>
+<p id="summary"></p><div id="docs"></div>
+<small>Поиск по началу слов с добавлением терминов архива. Длина полосы показывает число совпадений относительно лучшего результата.</small>
+</article>
+</section>
+<footer class="row"><a id="task" target="_blank" rel="noopener">Карточка задачи ↗</a><small id="meta" class="push"></small></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const form=document.querySelector('form')
+let runs,link
+function render(r){
+  const selected=r.sources.filter(s=>s.matches.length)
+  el('flow').replaceChildren()
+  for(const [name,value] of [['Инфобот','Вопрос из чата'],['Задача','#'+r.id.slice(0,8)],['Nano · SSH',r.arch+' / SQLite'],['Контекст',selected.length+' из '+r.sources.length+' материалов'],['Ответ',r.status==='done'?'Готово':r.status]]){
+    const step=document.createElement('div')
+    step.textContent=name
+    step.append(document.createElement('small'))
+    step.lastChild.textContent=value
+    if(el('flow').children.length)el('flow').append(Object.assign(document.createElement('i'),{textContent:'→'}))
+    el('flow').append(step)
+  }
+  el('project').href=link
+  el('task').href=link+'/o/'+r.id
+  el('question').textContent=r.question
+  el('total').textContent=r.total+' ГБ'
+  el('answer').textContent=r.answer.split('. ').slice(1).join('. ')
+  el('usage').style.width=100*r.raw/r.total+'%'
+  el('raw').textContent='Записи · '+r.raw+' ГБ'
+  el('extra').textContent='Запас · '+(r.total-r.raw)+' ГБ'
+  el('meta').textContent=new Date(r.time).toLocaleString('ru')+' · Nano / rag.sqlite'
+  el('summary').textContent='В расчёт вошли '+selected.length+' из '+r.sources.length+' документов'
+  el('docs').replaceChildren()
+  for(const s of r.sources){
+    const d=document.createElement('details')
+    d.innerHTML='<summary></summary><small></small><div class="bar"><span></span></div><p></p><a target="_blank" rel="noopener">Источник ↗</a>'
+    d.querySelector('summary').textContent=s.title
+    d.querySelector('small').textContent=(s.scope==='shared'?'Проект':'Нода')+' · v'+s.version+' · '+(s.matches.length?'Совпадений — '+s.matches.length:'Исключён')
+    d.querySelector('span').style.width=100*s.matches.length/r.sources[0].matches.length+'%'
+    d.querySelector('p').textContent=s.body
+    d.querySelector('a').href=link+'/o/'+s.id
+    d.open=s===selected[0]
+    el('docs').append(d)
+  }
+}
+async function load(question){
+  form.querySelector('button').disabled=true
+  el('error').textContent=''
+  el('state').textContent=question?'Создаю задачу и запрашиваю Nano…':'Читаю историю…'
+  try{
+    const data=await (await fetch('/runs',question?{method:'POST',body:JSON.stringify({question})}:{})).json()
+    if(data.error)throw Error(data.error)
+    runs=data.runs
+    link=data.link
+    el('historyList').replaceChildren(...runs.map(r=>new Option(r.question+' · '+r.id.slice(0,6),r.id)))
+    if(runs.length)render(runs[0])
+    el('state').textContent='История загружена с Nano'
+  }catch(e){el('error').textContent=e.message;el('state').textContent='Ошибка'}
+  finally{form.querySelector('button').disabled=false}
+}
+el('historyList').onchange=e=>render(runs.find(r=>r.id===e.target.value))
+form.onsubmit=e=>{e.preventDefault();load(form.querySelector('input').value)}
+load()
+</script></html>

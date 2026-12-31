@@ -13,6 +13,8 @@ const assets = [
   '/ui.js',
   '/art.js',
   '/nodes.js',
+  '/runs.js',
+  '/jira.js',
   '/knowledge.js',
   '/knowledge.css',
   '/app.css',

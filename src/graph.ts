@@ -77,7 +77,7 @@ export class Graph {
       schemaVersion: Math.max(...types.map(t => t.version)),
       types: types.map(t => ({ type: t.type, label: t.definition.label, description: t.definition.description, count: t.count, fields: Object.keys(t.definition.fields) })),
       views: views.map(v => v.definition), skills, trustedSources: p.trusted_sources, operations: ['create', 'patch', 'link', 'unlink', 'delete', 'source_check', 'dispatch', 'work'],
-      limits: { batch: LIMITS.batch, page: LIMITS.maxPage, search: LIMITS.search, fileBytes: LIMITS.fileBytes }, cursor: this.#cursor(projectId, me, {}, p.seq),
+      limits: { batch: LIMITS.batch, page: LIMITS.maxPage, search: LIMITS.search, fileBytes: LIMITS.fileBytes, runLeaseSeconds: 90 }, cursor: this.#cursor(projectId, me, {}, p.seq),
     };
   }
   async schema(ctx: Ctx, projectId: string, type: string) { await requireMember(this.db, ctx, projectId); return typeDef(this.db, projectId, type); }
@@ -193,6 +193,9 @@ export class Graph {
     if (prev && prev.body_hash !== hash) throw new Fault(409, 'IDEMPOTENCY_MISMATCH', 'Этот requestId уже использован для другого изменения. Возьмите новый.');
     if (prev) return prev.result;
     const result: OpResult = { requestId, ok: true, ...await this.#apply(tx, ctx.channel, projectId, me, op) };
+    // У фоновой проверки очереди нет повторяемого клиентского запроса. При неизменном
+    // назначении не накапливаем строки requests на каждый сигнал свободной ноды.
+    if (ctx.channel === 'system' && op.op === 'dispatch' && !result.eventId) return result;
     await tx.query('insert into requests(member_id, project_id, request_id, body_hash, result) values ($1,$2,$3,$4,$5::jsonb)', [me.memberId, projectId, requestId, hash, JSON.stringify(result)]);
     return result;
   }
@@ -211,22 +214,37 @@ export class Graph {
       if (o.type !== 'task') throw invalid('Для работы с нодой укажите задачу.', 'objectId');
       if (op.baseVersion !== o.version) throw conflict(o.version, []);
       const current = links.find(l => l.relation === 'routed_to')?.toId;
+      const [step] = await tx.query(`select *, lease_until <= clock_timestamp() as expired from run_steps where task_id=$1`, [o.id]);
+      if (step?.cancelled_at) throw new Fault(409, 'TASK_STATE', 'Совместная работа остановлена.');
       if (op.op === 'dispatch') {
         if (o.fields.status === 'done' && op.nodeId) throw invalid('Сначала верните задачу в работу.', 'nodeId');
         const bot = this.#infobotNode(o.project_id);
         const route = await dispatch(tx, o, links, op.nodeId, bot ? { nodeId: bot, required: isChatJob(o.fields.description) } : undefined);
-        if (current === route.links.find(l => l.relation === 'routed_to')?.toId) return { objectId: o.id, version: o.version, eventId: null };
+        const sameNode = current === route.links.find(l => l.relation === 'routed_to')?.toId;
+        const changedMode = step && step.automatic !== (op.nodeId === 'auto');
+        if (sameNode && !changedMode) return { objectId: o.id, version: o.version, eventId: null };
+        if (changedMode) await tx.query('update run_tasks set automatic=$2 where task_id=$1', [o.id, op.nodeId === 'auto']);
         const fields = o.fields.status === 'doing' ? { ...o.fields, status: 'todo' } : o.fields;
         return this.#save(tx, channel, me, o, def, state, { ...state, fields, links: route.links },
           [{ path: 'routing.reason', from: null, to: route.reason }]);
       }
       if (!current || current !== op.nodeId) throw new Fault(409, 'NOT_ASSIGNED', 'Задача не назначена этой ноде.');
+      if (step?.waiting) throw new Fault(409, 'TASK_STATE', 'Для итога нужны результаты всех поручений.');
+      if (step?.claimed_by && op.status !== 'doing' &&
+          (step.claimed_by !== me.memberId || step.claim_version !== o.version || step.expired))
+        throw new Fault(409, 'TASK_STATE', 'Попытка принадлежит другому исполнителю или истекла.');
       const [node] = await tx.query(`select fields->>'state' as state from objects where project_id=$1 and id=$2 and type='node' and deleted_at is null`, [projectId, current]);
       if (!node || (op.status === 'doing' && node.state !== 'active')) throw new Fault(409, 'NO_NODE', 'Нода недоступна или на паузе.');
       if (op.status === 'doing' ? !['todo','blocked'].includes(String(o.fields.status)) : o.fields.status !== 'doing')
         throw new Fault(409, 'TASK_STATE', 'Проверьте статус задачи и перечитайте очередь ноды.');
       if (op.status !== 'doing' && !op.result) throw invalid('Укажите результат или причину остановки.', 'result');
       const fields = { ...o.fields, status: op.status, ...(op.result ? { result: op.result } : {}) };
+      if (step && op.status === 'doing') {
+        delete fields.result;
+        await tx.query(`update run_tasks set attempts=attempts+1, claimed_by=$2, claim_version=$3,
+          lease_until=case when $4 then clock_timestamp()+interval '90 seconds' end where task_id=$1`,
+          [o.id, me.memberId, o.version+1, !!op.lease]);
+      }
       await this.#validate(tx, projectId, def, { title: o.title, fields }, ['status', 'result']);
       return this.#save(tx, channel, me, o, def, state, { ...state, fields });
     }
@@ -255,6 +273,7 @@ export class Graph {
         and t.deleted_at is null and t.fields->>'status'<>'done' limit 1`, [o.id]);
       if (open) throw new Fault(409, 'NODE_BUSY', 'Сначала переназначьте или завершите открытые задачи ноды.');
     }
+    if (o.type === 'task') await this.#checkStep(tx, o, null);
     const version = o.version + 1;
     await tx.query('update objects set deleted_at = now(), updated_at = now(), updated_by = $2, version = $3 where id = $1', [o.id, me.memberId, version]);
     await tx.query('delete from chunks where object_id = $1', [o.id]);
@@ -320,12 +339,39 @@ export class Graph {
     const state = { title: o.title, fields: o.fields, links };
     return this.#save(tx, channel, me, o, await typeDef(tx, o.project_id, o.type), state, state, [{ path: `sources.${op.source}`, from: s.status, to }]);
   }
+  // Включая правки через канбан и MCP. Устаревший ответ не должен завершить новое поручение.
+  async #checkStep(tx: Sql, o: Row, next: Snapshot | null) {
+    const [step] = await tx.query('select * from run_steps where task_id=$1', [o.id]);
+    if (!step) return;
+    if (next && isChatJob(next.fields.description))
+      throw invalid('Поручение запуска нельзя превратить в задание Инфобота.', 'fields.description');
+    if (next && (next.fields.status === 'doing' || next.fields.status === 'done')) {
+      if (step.waiting || (step.cancelled_at && o.fields.status !== next.fields.status))
+        throw new Fault(409, 'TASK_STATE', 'Запуск остановлен или ещё не собраны все результаты.');
+      if (next.fields.status === 'done' && !String(next.fields.result ?? '').trim())
+        throw new Fault(409, 'TASK_STATE', 'Добавьте результат поручения для остальных нод.');
+    }
+    if (next && !step.cancelled_at && !next.links.some(l => l.relation === 'about' && l.toId === step.source_id))
+      throw new Fault(409, 'TASK_STATE', 'Поручение связано с общей идеей. Сначала остановите совместную работу.');
+    if (!step.synthesis && !step.cancelled_at && o.fields.status === 'done' &&
+        (!next || next.fields.status !== 'done' || next.fields.result !== o.fields.result || next.title !== o.title)) {
+      const [used] = await tx.query(`select 1 from run_tasks s join objects t on s.task_id=t.id
+        where s.run_id=$1 and s.synthesis and t.deleted_at is null and t.fields->>'status' in ('doing','done')`, [step.run_id]);
+      if (used) throw new Fault(409,'TASK_STATE','Результат уже вошёл в итог. Сначала верните итоговую задачу в «К работе».');
+    }
+    if (step.claimed_by && step.claim_version <= o.version) {
+      await tx.query('update run_tasks set claimed_by=null, claim_version=null, lease_until=null where task_id=$1',[o.id]);
+      if (next?.fields.status === 'doing') next.fields = { ...next.fields, status:'todo' };
+    }
+  }
   async #save(tx: Sql, channel: Channel, me: Member, o: Row, def: TypeDef & { version: number }, before: Snapshot, after: Snapshot, extra: Change[] = []) {
     if (o.type === 'task' && this.#infobotNode(o.project_id) && before.fields.description !== after.fields.description &&
         (isChatJob(before.fields.description) || isChatJob(after.fields.description)) && after.links.some(l => l.relation === 'routed_to'))
       throw invalid('Снимите назначение, прежде чем менять тип задания Инфобота.', 'fields.description');
     const id = (l: Link) => `${l.relation} ${l.toId}`;
     const added = after.links.filter(l => !before.links.some(b => id(b) === id(l))), removed = before.links.filter(l => !after.links.some(a => id(a) === id(l)));
+    if (o.type === 'task' && (extra.length || added.length || removed.length || before.title !== after.title || !same(before.fields, after.fields)))
+      await this.#checkStep(tx, o, after);
     const changes: Change[] = [
       ...(before.title === after.title ? [] : [{ path: 'title', from: before.title, to: after.title }]),
       ...[...new Set([...Object.keys(before.fields), ...Object.keys(after.fields)])].filter(k => !same(before.fields[k], after.fields[k]))

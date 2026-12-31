@@ -24,6 +24,1968 @@
   }
  ],
  "paths": {
+  "/projects/{projectId}/jira": {
+   "get": {
+    "summary": "Ноды, очередь и результаты подключённой панели Jira AI Engineer (владелец)",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "job",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "configured": {
+             "type": "boolean",
+             "const": false
+            }
+           },
+           "required": [
+            "configured"
+           ],
+           "additionalProperties": false
+          },
+          {
+           "type": "object",
+           "properties": {
+            "sourceRepository": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "jiraConfigured": {
+             "type": "boolean"
+            },
+            "jevConfigured": {
+             "type": "boolean"
+            },
+            "openJobs": {
+             "type": "number"
+            },
+            "nodes": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{16}$"
+               },
+               "name": {
+                "type": "string"
+               },
+               "agent": {
+                "type": "string"
+               },
+               "model": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "platform": {
+                "type": "string"
+               },
+               "tools": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "availableTools": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "online": {
+                "type": "boolean"
+               },
+               "paired": {
+                "type": "boolean"
+               },
+               "paused": {
+                "type": "boolean"
+               },
+               "waitingFor": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{16}$"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "blocker": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               }
+              },
+              "required": [
+               "id",
+               "name",
+               "agent",
+               "tools",
+               "online",
+               "paired",
+               "paused"
+              ],
+              "additionalProperties": false
+             }
+            },
+            "jobs": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{16}$"
+               },
+               "scenarioId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+               },
+               "ticket": {
+                "type": "object",
+                "properties": {
+                 "key": {
+                  "type": "string"
+                 },
+                 "title": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "key",
+                 "title"
+                ],
+                "additionalProperties": false
+               },
+               "sourceRepository": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "status": {
+                "type": "string",
+                "enum": [
+                 "unassigned",
+                 "queued",
+                 "running",
+                 "verified",
+                 "failed",
+                 "blocked",
+                 "needs_clarification",
+                 "cancelled"
+                ]
+               },
+               "nodeId": {
+                "anyOf": [
+                 {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{16}$"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "createdAt": {
+                "type": "string"
+               },
+               "startedAt": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "finishedAt": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "tools": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "demo": {
+                "type": "boolean"
+               },
+               "liveSample": {
+                "type": "boolean"
+               },
+               "webhook": {
+                "type": "boolean"
+               },
+               "draft": {
+                "type": "boolean"
+               },
+               "reason": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "model": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "result": {
+                "anyOf": [
+                 {
+                  "type": "object",
+                  "properties": {
+                   "runId": {
+                    "type": "string"
+                   },
+                   "stage": {
+                    "type": "string"
+                   },
+                   "branch": {
+                    "type": "string"
+                   },
+                   "commit": {
+                    "type": "string"
+                   },
+                   "baseSha": {
+                    "type": [
+                     "string",
+                     "null"
+                    ]
+                   },
+                   "patchDigest": {
+                    "type": "string"
+                   },
+                   "files": {
+                    "type": "array",
+                    "items": {
+                     "type": "string"
+                    }
+                   },
+                   "checks": {
+                    "type": "array",
+                    "items": {
+                     "type": "object",
+                     "properties": {
+                      "name": {
+                       "type": "string"
+                      },
+                      "phase": {
+                       "type": "string"
+                      },
+                      "status": {
+                       "type": "string"
+                      }
+                     },
+                     "required": [
+                      "name",
+                      "phase",
+                      "status"
+                     ],
+                     "additionalProperties": false
+                    }
+                   }
+                  },
+                  "additionalProperties": false
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "routing": {
+                "type": "object",
+                "properties": {
+                 "method": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "method"
+                ],
+                "additionalProperties": false
+               },
+               "usage": {
+                "type": "object",
+                "properties": {
+                 "usd": {
+                  "type": [
+                   "number",
+                   "null"
+                  ]
+                 },
+                 "inputTokens": {
+                  "type": "number"
+                 },
+                 "outputTokens": {
+                  "type": "number"
+                 },
+                 "source": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "usd",
+                 "inputTokens",
+                 "outputTokens",
+                 "source"
+                ],
+                "additionalProperties": false
+               },
+               "progress": {
+                "type": "array",
+                "items": {
+                 "type": "object",
+                 "properties": {
+                  "stage": {
+                   "type": "string"
+                  },
+                  "title": {
+                   "type": "string"
+                  },
+                  "at": {
+                   "type": "string"
+                  },
+                  "attempt": {
+                   "type": [
+                    "number",
+                    "null"
+                   ]
+                  }
+                 },
+                 "required": [
+                  "stage",
+                  "title",
+                  "at"
+                 ],
+                 "additionalProperties": false
+                }
+               },
+               "interruptions": {
+                "type": "array",
+                "items": {
+                 "type": "object",
+                 "properties": {
+                  "nodeId": {
+                   "type": "string",
+                   "pattern": "^[a-f0-9]{16}$"
+                  },
+                  "endedAt": {
+                   "type": "string"
+                  },
+                  "reason": {
+                   "type": "string"
+                  }
+                 },
+                 "required": [
+                  "nodeId",
+                  "endedAt",
+                  "reason"
+                 ],
+                 "additionalProperties": false
+                }
+               }
+              },
+              "required": [
+               "id",
+               "scenarioId",
+               "ticket",
+               "status",
+               "nodeId",
+               "createdAt",
+               "tools",
+               "demo",
+               "draft"
+              ],
+              "additionalProperties": false
+             }
+            },
+            "scenarios": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+               },
+               "title": {
+                "type": "string"
+               },
+               "tools": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               },
+               "baseSha": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               }
+              },
+              "required": [
+               "id",
+               "title",
+               "tools"
+              ],
+              "additionalProperties": false
+             }
+            },
+            "toolNames": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {
+              "type": "string"
+             }
+            },
+            "agentNames": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {
+              "type": "string"
+             }
+            },
+            "configured": {
+             "type": "boolean",
+             "const": true
+            },
+            "panelUrl": {
+             "anyOf": [
+              {
+               "type": "string",
+               "format": "uri"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "oneTime": {
+             "type": "boolean"
+            }
+           },
+           "required": [
+            "sourceRepository",
+            "jiraConfigured",
+            "jevConfigured",
+            "openJobs",
+            "nodes",
+            "jobs",
+            "scenarios",
+            "toolNames",
+            "agentNames",
+            "configured",
+            "panelUrl",
+            "oneTime"
+           ],
+           "additionalProperties": false
+          }
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Запустить сценарий, управлять очередью, получить артефакт или сохранить задачу Jira AI Engineer (владелец)",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "open"
+           },
+           "jobId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           }
+          },
+          "required": [
+           "action"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "submit"
+           },
+           "scenarioId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+           },
+           "expectedSourceRepository": {
+            "anyOf": [
+             {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "issueKey": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*-\\d+$"
+           }
+          },
+          "required": [
+           "action",
+           "scenarioId",
+           "expectedSourceRepository"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "submit"
+           },
+           "scenarioId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+           },
+           "expectedSourceRepository": {
+            "anyOf": [
+             {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "liveSample": {
+            "type": "boolean",
+            "const": true
+           },
+           "nodeId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           }
+          },
+          "required": [
+           "action",
+           "scenarioId",
+           "expectedSourceRepository",
+           "liveSample",
+           "nodeId"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "route"
+           },
+           "jobId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           },
+           "nodeId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           }
+          },
+          "required": [
+           "action",
+           "jobId"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "cancel"
+           },
+           "jobId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           }
+          },
+          "required": [
+           "action",
+           "jobId"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "pause"
+           },
+           "nodeId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           }
+          },
+          "required": [
+           "action",
+           "nodeId"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "artifact"
+           },
+           "jobId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           },
+           "kind": {
+            "type": "string",
+            "enum": [
+             "draft",
+             "patch",
+             "swebench"
+            ]
+           }
+          },
+          "required": [
+           "action",
+           "jobId",
+           "kind"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "action": {
+            "type": "string",
+            "const": "import"
+           },
+           "jobId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+           },
+           "aboutId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+           }
+          },
+          "required": [
+           "action",
+           "jobId"
+          ],
+          "additionalProperties": false
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "url": {
+             "type": "string",
+             "format": "uri"
+            }
+           },
+           "required": [
+            "url"
+           ],
+           "additionalProperties": false
+          },
+          {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string",
+             "pattern": "^[a-f0-9]{16}$"
+            }
+           },
+           "required": [
+            "id"
+           ],
+           "additionalProperties": false
+          },
+          {
+           "type": "object",
+           "properties": {
+            "paused": {
+             "type": "boolean"
+            }
+           },
+           "required": [
+            "paused"
+           ],
+           "additionalProperties": false
+          },
+          {
+           "type": "object",
+           "properties": {
+            "content": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "content"
+           ],
+           "additionalProperties": false
+          },
+          {
+           "type": "object",
+           "properties": {
+            "objectId": {
+             "type": "string",
+             "format": "uuid",
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "version": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            }
+           },
+           "required": [
+            "objectId",
+            "version"
+           ],
+           "additionalProperties": false
+          }
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/runs": {
+   "post": {
+    "summary": "Распределить поручения по нодам и запланировать общий итог",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Ключ повтора. Повтор с тем же ключом и телом вернёт прежний результат."
+         },
+         "sourceId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+         },
+         "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+         },
+         "brief": {
+          "type": "string",
+          "maxLength": 4000
+         },
+         "materialIds": {
+          "description": "Материалы для всех поручений, например отчёты Jira или результаты предыдущих запусков",
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "format": "uuid",
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+         },
+         "tasks": {
+          "minItems": 2,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "title": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 160
+            },
+            "description": {
+             "type": "string",
+             "maxLength": 4000
+            },
+            "nodeId": {
+             "anyOf": [
+              {
+               "type": "string",
+               "const": "auto"
+              },
+              {
+               "type": "string",
+               "format": "uuid",
+               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+             ]
+            }
+           },
+           "required": [
+            "title",
+            "nodeId"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "synthesis": {
+          "type": "object",
+          "properties": {
+           "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+           },
+           "description": {
+            "type": "string",
+            "maxLength": 4000
+           },
+           "nodeId": {
+            "anyOf": [
+             {
+              "type": "string",
+              "const": "auto"
+             },
+             {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+             }
+            ]
+           }
+          },
+          "required": [
+           "title",
+           "nodeId"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "required": [
+         "requestId",
+         "title",
+         "tasks"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 64
+          },
+          "title": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300
+          },
+          "brief": {
+           "type": "string",
+           "maxLength": 4000
+          },
+          "sourceId": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 64
+          },
+          "sourceTitle": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "createdAt": {
+           "type": "string",
+           "format": "date-time",
+           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "status": {
+           "type": "string",
+           "enum": [
+            "todo",
+            "doing",
+            "done",
+            "blocked",
+            "cancelled"
+           ]
+          },
+          "tasks": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+             },
+             "description": {
+              "type": "string"
+             },
+             "result": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "status": {
+              "type": "string",
+              "enum": [
+               "todo",
+               "doing",
+               "done",
+               "blocked",
+               "waiting",
+               "cancelled",
+               "deleted"
+              ]
+             },
+             "version": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "nodeId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "nodeTitle": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "automatic": {
+              "type": "boolean"
+             },
+             "attempts": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "synthesis": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "id",
+             "title",
+             "description",
+             "result",
+             "status",
+             "version",
+             "nodeId",
+             "nodeTitle",
+             "automatic",
+             "attempts",
+             "synthesis"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "id",
+          "title",
+          "brief",
+          "sourceId",
+          "sourceTitle",
+          "createdAt",
+          "status",
+          "tasks"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "summary": "Совместная работа над проектом или материалом",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "sourceId",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+             },
+             "brief": {
+              "type": "string",
+              "maxLength": 4000
+             },
+             "sourceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "sourceTitle": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+             },
+             "status": {
+              "type": "string",
+              "enum": [
+               "todo",
+               "doing",
+               "done",
+               "blocked",
+               "cancelled"
+              ]
+             },
+             "tasks": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "id": {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 64
+                },
+                "title": {
+                 "type": "string",
+                 "minLength": 1,
+                 "maxLength": 300
+                },
+                "description": {
+                 "type": "string"
+                },
+                "result": {
+                 "type": [
+                  "string",
+                  "null"
+                 ]
+                },
+                "status": {
+                 "type": "string",
+                 "enum": [
+                  "todo",
+                  "doing",
+                  "done",
+                  "blocked",
+                  "waiting",
+                  "cancelled",
+                  "deleted"
+                 ]
+                },
+                "version": {
+                 "type": "integer",
+                 "minimum": -9007199254740991,
+                 "maximum": 9007199254740991
+                },
+                "nodeId": {
+                 "anyOf": [
+                  {
+                   "type": "string",
+                   "minLength": 1,
+                   "maxLength": 64
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "nodeTitle": {
+                 "type": [
+                  "string",
+                  "null"
+                 ]
+                },
+                "automatic": {
+                 "type": "boolean"
+                },
+                "attempts": {
+                 "type": "integer",
+                 "minimum": -9007199254740991,
+                 "maximum": 9007199254740991
+                },
+                "synthesis": {
+                 "type": "boolean"
+                }
+               },
+               "required": [
+                "id",
+                "title",
+                "description",
+                "result",
+                "status",
+                "version",
+                "nodeId",
+                "nodeTitle",
+                "automatic",
+                "attempts",
+                "synthesis"
+               ],
+               "additionalProperties": false
+              }
+             }
+            },
+            "required": [
+             "id",
+             "title",
+             "brief",
+             "sourceId",
+             "sourceTitle",
+             "createdAt",
+             "status",
+             "tasks"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "nextCursor": {
+           "anyOf": [
+            {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 64
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "items",
+          "nextCursor"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/runs/{id}": {
+   "get": {
+    "summary": "Прогресс совместной работы",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 64
+          },
+          "title": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300
+          },
+          "brief": {
+           "type": "string",
+           "maxLength": 4000
+          },
+          "sourceId": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 64
+          },
+          "sourceTitle": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "createdAt": {
+           "type": "string",
+           "format": "date-time",
+           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "status": {
+           "type": "string",
+           "enum": [
+            "todo",
+            "doing",
+            "done",
+            "blocked",
+            "cancelled"
+           ]
+          },
+          "tasks": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+             },
+             "description": {
+              "type": "string"
+             },
+             "result": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "status": {
+              "type": "string",
+              "enum": [
+               "todo",
+               "doing",
+               "done",
+               "blocked",
+               "waiting",
+               "cancelled",
+               "deleted"
+              ]
+             },
+             "version": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "nodeId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "nodeTitle": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "automatic": {
+              "type": "boolean"
+             },
+             "attempts": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "synthesis": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "id",
+             "title",
+             "description",
+             "result",
+             "status",
+             "version",
+             "nodeId",
+             "nodeTitle",
+             "automatic",
+             "attempts",
+             "synthesis"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "id",
+          "title",
+          "brief",
+          "sourceId",
+          "sourceTitle",
+          "createdAt",
+          "status",
+          "tasks"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{projectId}/runs/{id}/control": {
+   "post": {
+    "summary": "Остановить работу или повторить заблокированные поручения",
+    "parameters": [
+     {
+      "name": "projectId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Ключ повтора. Повтор с тем же ключом и телом вернёт прежний результат."
+         },
+         "action": {
+          "type": "string",
+          "enum": [
+           "cancel",
+           "retry"
+          ]
+         },
+         "taskId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+         }
+        },
+        "required": [
+         "requestId",
+         "action"
+        ],
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 64
+          },
+          "title": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300
+          },
+          "brief": {
+           "type": "string",
+           "maxLength": 4000
+          },
+          "sourceId": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 64
+          },
+          "sourceTitle": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "createdAt": {
+           "type": "string",
+           "format": "date-time",
+           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "status": {
+           "type": "string",
+           "enum": [
+            "todo",
+            "doing",
+            "done",
+            "blocked",
+            "cancelled"
+           ]
+          },
+          "tasks": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+             },
+             "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+             },
+             "description": {
+              "type": "string"
+             },
+             "result": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "status": {
+              "type": "string",
+              "enum": [
+               "todo",
+               "doing",
+               "done",
+               "blocked",
+               "waiting",
+               "cancelled",
+               "deleted"
+              ]
+             },
+             "version": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "nodeId": {
+              "anyOf": [
+               {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "nodeTitle": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "automatic": {
+              "type": "boolean"
+             },
+             "attempts": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+             },
+             "synthesis": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "id",
+             "title",
+             "description",
+             "result",
+             "status",
+             "version",
+             "nodeId",
+             "nodeTitle",
+             "automatic",
+             "attempts",
+             "synthesis"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "id",
+          "title",
+          "brief",
+          "sourceId",
+          "sourceTitle",
+          "createdAt",
+          "status",
+          "tasks"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Ошибка",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "object",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "message": {
+             "type": "string"
+            },
+            "traceId": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {}
+            }
+           },
+           "required": [
+            "code",
+            "message",
+            "traceId",
+            "details"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/auth/providers": {
    "get": {
     "summary": "Доступные способы входа через внешние сервисы",
@@ -3766,6 +5728,26 @@
            "error",
            "stopped"
           ]
+         },
+         "claim": {
+          "type": "object",
+          "properties": {
+           "taskId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+           },
+           "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+           }
+          },
+          "required": [
+           "taskId",
+           "version"
+          ],
+          "additionalProperties": false
          }
         },
         "required": [
@@ -4431,6 +6413,9 @@
               "minLength": 1,
               "maxLength": 64
              }
+            },
+            "requiredResults": {
+             "type": "number"
             }
            },
            "required": [
@@ -5422,6 +7407,11 @@
                "type": "string",
                "minLength": 1,
                "maxLength": 200000
+              },
+              "lease": {
+               "description": "Для повторяемой текстовой работы в группе. Обновляйте heartbeat.claim каждые 25 секунд.",
+               "type": "boolean",
+               "const": true
               }
              },
              "required": [

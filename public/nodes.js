@@ -1,4 +1,5 @@
 import { busy, copy, failure, h, icon, moment, notice, plural, skeleton, toast } from '/ui.js';
+import { projectRuns } from '/runs.js';
 
 const templates = [
   { title: 'Универсальная', purpose: 'Задачи без узкой специализации', tools: ['MCP'], agent: 'Codex' },
@@ -122,6 +123,7 @@ export function fleet(p, { call, mutate, sheet, back, edit, openObject, pull, ke
     } while (cursor);
     return rows.sort((a,b) => a.title.localeCompare(b.title, 'ru'));
   };
+  const runs = projectRuns(p, { call, sheet, back, object, pull, keyer, nodes, signalLabel, button, panel, header });
 
   function newNode() {
     const box = h('div', {}, skeleton(2));
@@ -167,7 +169,7 @@ export function fleet(p, { call, mutate, sheet, back, edit, openObject, pull, ke
         const prev = task.nodeId ?? task.links?.find(l => l.relation === 'routed_to')?.toId;
         box.replaceChildren(...(active.length ? [
           button('Подобрать автоматически', assign('auto'), 'main', 'route'),
-          h('p', { class: 'meta' }, 'Сначала по ключевым словам в названии и описании, затем по числу открытых задач.'),
+          h('p', { class: 'meta' }, 'Приоритет у исполнителей на связи. Среди подходящих нод учитываются ключевые слова и нагрузка.'),
           list(active.map(n => item('node', n.title, [n.id === prev && 'Назначена', signalLabel(n.connection)[0], n.fields.purpose, plural(n.pending+n.running,'задача','задачи','задач')].filter(Boolean).join(' · '), assign(n.id)))),
         ] : [notice('Нет активных нод', owner ? 'Создайте ноду или снимите её с паузы.' : 'Обратитесь к владельцу проекта.')]),
         prev ? button('Снять назначение', assign(null), 'quiet') : '');
@@ -203,11 +205,14 @@ export function fleet(p, { call, mutate, sheet, back, edit, openObject, pull, ke
           box.append(h('strong', {}, page.node.title), page.task ? h('p', {}, page.task.title) : '');
           if (page.coverage) {
             const c = page.coverage;
+            const required = c.requiredResults ?? 0;
+            const complete = page.items.slice(0,required).filter(i => i.fields.result && !c.shortened.includes(i.id)).length;
             const json = JSON.stringify(page);
             const summary = h('div', {class:'worker-status'},
               h('div', {class:'worker-info',role:'status'},
                 h('strong', {}, json.length.toLocaleString('ru-RU') + ' из ' + c.budget.toLocaleString('ru-RU') + ' символов JSON'),
                 h('p', {}, 'Материалов в пакете — ' + page.items.length + '. Пропущено — ' + c.omitted + '. Сокращено записей — ' + c.shortened.length + '.'),
+                required > 0 && h('p', { class:complete < required ? 'error' : 'meta' }, 'Полных результатов для итога — ' + complete + ' из ' + required + '.'),
                 h('p', {class:'meta'}, 'Предпросмотр для локального исполнителя. При запуске он получит актуальные версии.')));
             box.append(summary, h('details', {class:'worker-mcp'}, h('summary', {}, 'Посмотреть JSON'),
               h('textarea', {class:'input worker-file', readonly:true, rows:9, 'aria-label':'Пакет контекста', value:JSON.stringify(page,null,2)})));
@@ -224,7 +229,7 @@ export function fleet(p, { call, mutate, sheet, back, edit, openObject, pull, ke
           const items = page.items.filter(i => i.scope === scope);
           if (items.length) box.append(h('h3', {}, title), list(items.map(o => item(o.type, o.title,
             ['Версия ' + o.version, page.coverage?.shortened.includes(o.id) && 'Сокращено',
-              o.excerpt || o.fields.body || o.fields.description || o.fields.summary].filter(Boolean).join(' · '), () => object(o.id)))));
+              o.fields.result || o.excerpt || o.fields.body || o.fields.description || o.fields.summary].filter(Boolean).join(' · '), () => object(o.id)))));
         }
         if (!cursor && !page.items.length) box.append(h('p', { class:'meta' },
           page.coverage?.omitted ? 'Материалы не поместились. Попробуйте увеличить лимит.' : 'Связанных материалов пока нет.'));
@@ -293,6 +298,8 @@ export function fleet(p, { call, mutate, sheet, back, edit, openObject, pull, ke
 
   function controls(o) {
     const route = o.links.find(l => l.relation === 'routed_to');
+    if (o.type === 'note' || o.type === 'startup')
+      return [button('Совместная работа', () => runs.compose(o), '', 'graph')];
     if (o.type === 'task') return [
       o.fields.status !== 'done' && button(route ? 'Сменить ноду' : 'Назначить ноду', () => dispatch(o), '', 'node'),
       route && button('Контекст ноды', () => context(route.toId, o.id), '', 'shared_context'),
@@ -402,10 +409,14 @@ export function fleet(p, { call, mutate, sheet, back, edit, openObject, pull, ke
       const online = stats('node',all.filter(n => n.connection?.online).length,'на связи');
       body.replaceChildren(h('div', { class: 'fleet' },
         h('div', {class:'fleet-top'}, h('h1', {}, 'Ноды проекта'), owner && h('div', {class:'fleet-actions'},
+          button('Jira AI Engineer', e => busy(e.currentTarget, async () => {
+            const { openJira } = await import('/jira.js');
+            openJira(p, { call, sheet, back, openObject, pull });
+          }), 'quiet'),
           button('Новый шаблон', () => create('node_template'), '', 'node_template'), button('Новая нода', newNode, 'main', 'plus'))),
         h('div', {class:'fleet-stats'}, stats('node',all.length,'всего'),online,
           stats('doing',all.reduce((a,n)=>a+n.running,0),'в работе'),stats('todo',all.reduce((a,n)=>a+n.pending,0),'в ожидании')),
-        machines(all), h('div', { class: 'fleet-bottom' }, tasks(all), h('div', {class:'fleet-side'},
+        runs.panel(), machines(all), h('div', { class: 'fleet-bottom' }, tasks(all), h('div', {class:'fleet-side'},
           collection('shared_context','Общий контекст',shared,'Добавьте запись или прикрепите материалы для всех нод проекта.',true),
           collection('node_template','Шаблоны проекта',own,'Сохраните настройки ноды как шаблон, чтобы применять их повторно.',owner))),
       ));

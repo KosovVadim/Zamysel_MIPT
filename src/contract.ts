@@ -1,5 +1,6 @@
 // Единственный источник контракта: отсюда берутся валидация HTTP и MCP, openapi.json и контрактные тесты.
 import { z } from 'zod';
+import { jiraEndpoints } from './jira-contract.ts';
 
 export class Fault extends Error {
   code: string; status: number; details: Record<string, unknown>;
@@ -50,7 +51,8 @@ export const operation = z.discriminatedUnion('op', [
   z.strictObject({ ...target, op: z.literal('link'), relation: z.string().min(1).max(60), toId: id }),
   z.strictObject({ ...target, op: z.literal('unlink'), relation: z.string().min(1).max(60), toId: id }),
   z.strictObject({ ...target, op: z.literal('dispatch'), nodeId: id.nullable().describe('ID ноды, auto для подбора или null для снятия назначения') }),
-  z.strictObject({ ...target, op: z.literal('work'), nodeId: id, status: z.enum(['doing', 'done', 'blocked']), result: z.string().trim().min(1).max(200_000).optional() }),
+  z.strictObject({ ...target, op: z.literal('work'), nodeId: id, status: z.enum(['doing', 'done', 'blocked']), result: z.string().trim().min(1).max(200_000).optional(),
+    lease: z.literal(true).optional().describe('Для повторяемой текстовой работы в группе. Обновляйте heartbeat.claim каждые 25 секунд.') }),
   z.strictObject({ ...target, op: z.literal('delete') }),
   z.strictObject({ requestId, op: z.literal('source_check'), objectId: id, source: z.string().min(1).max(120),
     ok: z.boolean(), reason: z.string().max(300).optional() })
@@ -131,11 +133,30 @@ export const contextParams = z.strictObject({ taskId: id.optional(), cursor: id.
   budget: z.coerce.number().pipe(contextBudget).optional() });
 export const heartbeatInput = z.strictObject({
   kind: z.enum(['worker', 'nano']), state: z.enum(['idle', 'busy', 'error', 'stopped']),
+  claim: z.strictObject({ taskId: z.uuid(), version: z.number().int().positive() }).optional(),
 });
-const connection = heartbeatInput.extend({
+const connection = heartbeatInput.omit({ claim:true }).extend({
   memberId: id, seenAt: time,
   online: z.boolean().describe('Был сигнал за последние 90 секунд и исполнитель не остановлен'),
 }).nullable();
+const runTitle = z.string().trim().min(1).max(160);
+const brief = z.string().trim().max(4000);
+const assignment = z.strictObject({ title: runTitle, description: brief.optional(), nodeId: z.union([z.literal('auto'), z.uuid().toLowerCase()]) });
+export const runInput = z.strictObject({
+  requestId, sourceId: z.uuid().toLowerCase().optional(), title: runTitle, brief: brief.optional(),
+  materialIds: z.array(z.uuid().toLowerCase()).max(12).optional().describe('Материалы для всех поручений, например отчёты Jira или результаты предыдущих запусков'),
+  tasks: z.array(assignment).min(2).max(12), synthesis: assignment.optional(),
+});
+export const runControl = z.strictObject({ requestId, action: z.enum(['cancel','retry']), taskId: z.uuid().toLowerCase().optional() });
+export const runParams = z.strictObject({ sourceId: z.uuid().optional(), cursor: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(50).optional() });
+export const runDto = z.object({
+  id, title, brief, sourceId: id, sourceTitle: z.string().nullable(), createdAt: time,
+  status: z.enum(['todo','doing','done','blocked','cancelled']),
+  tasks: z.array(z.object({ id, title, description:z.string(), result:z.string().nullable(),
+    status:z.enum(['todo','doing','done','blocked','waiting','cancelled','deleted']),
+    version:z.number().int(), nodeId:id.nullable(), nodeTitle:z.string().nullable(),
+    automatic:z.boolean(), attempts:z.number().int(), synthesis:z.boolean() })),
+});
 const fileResponse = file.extend({ id, title: z.string(), version: z.number().int(), text: z.string().nullable(), page: z.number().nullable(),
   nextPage: z.number().nullable(), explanation: z.string().nullable(), downloadUrl: z.string().optional() });
 const user = z.object({ id, name: z.string(), login: z.string() });
@@ -148,6 +169,12 @@ const newAccount = { name: z.string().trim().min(1).max(120), login, password };
 export type Endpoint = { summary: string; public?: boolean; query?: z.ZodObject; body?: z.ZodType; response: z.ZodType };
 const P = '/projects/{projectId}';
 export const endpoints = {
+  ...jiraEndpoints,
+  [`POST ${P}/runs`]: { summary:'Распределить поручения по нодам и запланировать общий итог', body:runInput, response:runDto },
+  [`GET ${P}/runs`]: { summary:'Совместная работа над проектом или материалом', query:runParams,
+    response:z.object({items:z.array(runDto),nextCursor:id.nullable()}) },
+  [`GET ${P}/runs/{id}`]: { summary:'Прогресс совместной работы', response:runDto },
+  [`POST ${P}/runs/{id}/control`]: { summary:'Остановить работу или повторить заблокированные поручения', body:runControl, response:runDto },
   'GET /auth/providers': { summary: 'Доступные способы входа через внешние сервисы', public: true,
     response: z.object({ providers: z.array(z.enum(['github', 'google'])) }) },
   'POST /auth/signup': { summary: 'Создать личную учётную запись', public: true,
@@ -189,7 +216,7 @@ export const endpoints = {
     query: contextParams,
     response: z.object({ node: card, task: card.nullable(), items: z.array(card.extend({ scope: z.enum(['shared','node','task']),
       fileStatus: z.string().nullable(), excerpt: z.string().nullable() })), nextCursor: id.nullable(),
-      coverage: z.object({ budget: z.number(), omitted: z.number(), shortened: z.array(id) }).optional() }) },
+      coverage: z.object({ budget: z.number(), omitted: z.number(), shortened: z.array(id), requiredResults: z.number().optional() }).optional() }) },
   [`GET ${P}/graph`]: { summary: 'Объекты, связи и ID источников ответов для графа проекта',
     response: z.object({ items: z.array(z.object({ id, type: z.string(), title, links: z.array(link), sources: z.array(id) })) }) },
   [`GET ${P}/objects/{id}`]: { summary: 'Карточка целиком', response: objectDto },

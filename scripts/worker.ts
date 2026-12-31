@@ -3,7 +3,8 @@ import { request as httpsRequest } from 'node:https';
 import { checkServerIdentity } from 'node:tls';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
+import { parseArgs, parseEnv } from 'node:util';
+import { readFile } from 'node:fs/promises';
 import { checkTask, draft, ModelError } from './worker-model.ts';
 import { z } from 'zod';
 import { endpoints, mutationResults, type heartbeatInput } from '../src/contract.ts';
@@ -40,11 +41,13 @@ export function briefContext(packet: z.infer<typeof packetSchema>) {
   for (const item of packet.items) {
     const f = item.fields;
     const source = item.title + ' v' + item.version + ' — ' +
-      [f.body, f.summary, f.description, item.excerpt].filter(Boolean).join(' ');
+      [f.result, f.body, f.summary, f.description, item.excerpt].filter(Boolean).join(' ');
     context.items.push(source);
     if (Buffer.byteLength(JSON.stringify(context)) > maxBytes) { context.items.pop(); break; }
     context.omitted--;
   }
+  if (context.items.length < (packet.coverage?.requiredResults ?? 0))
+    throw new ModelError('Для общего итога нужны все ответы. Выберите формат text или сократите результаты.');
   if (context.omitted && !context.items.length)
     throw new ModelError('Первый материал слишком длинный для краткого ответа. Выберите формат text или сократите источник.');
   return JSON.stringify(context);
@@ -151,8 +154,9 @@ export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: Abo
 
   let state: State = 'idle', sending: Promise<void> | undefined, timer: NodeJS.Timeout | undefined;
   let legacy = false;
+  let leases = false, claim: {taskId:string; version:number} | undefined;
   const heartbeat = async () => {
-    const result = await authorized(node + '/heartbeat', { kind: 'worker', state });
+    const result = await authorized(node + '/heartbeat', { kind: 'worker', state, claim:state==='busy' ? claim : undefined });
     heartbeatSchema.parse(result);
   };
   // Сбой индикации не должен прерывать запись результата. Сигналы отправляем строго по очереди.
@@ -177,7 +181,8 @@ export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: Abo
   }
 
   async function work(objectId: string, baseVersion: number, status: 'doing' | 'done' | 'blocked', result?: string) {
-    const body = { operations: [{ op: 'work', requestId: randomUUID(), objectId, nodeId, baseVersion, status, result }] };
+    const body = { operations: [{ op: 'work', requestId: randomUUID(), objectId, nodeId, baseVersion, status, result,
+      ...(leases && status==='doing' && {lease:true}) }] };
     const [r] = mutationResults.parse(await api(project + '/mutations', body)).results;
     if (!r || r.requestId !== body.operations[0].requestId || (r.ok && r.objectId !== objectId)) throw new Error('Ответ не соответствует операции.');
     if (!r.ok && ['VERSION_CONFLICT', 'NO_NODE', 'NOT_ASSIGNED', 'TASK_STATE'].includes(r.error.code)) return null;
@@ -191,6 +196,7 @@ export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: Abo
     if (task.nodeId !== nodeId || task.projectId !== options.WORKER_PROJECT || task.type !== 'task') throw new Error('Чужая задача в очереди.');
     const version = await work(task.id, task.version, 'doing');
     if (!version) return 'idle';
+    if (leases) claim = {taskId:task.id,version};
     await report('busy');
     let result: string;
     try {
@@ -208,6 +214,10 @@ export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: Abo
           throw new ModelError('Описание задачи не помещается в контекст или изменилось. Сократите его или увеличьте WORKER_CONTEXT_CHARS.');
       }
       checkTask(packet.task.title + '\n' + (packet.task.fields.description ?? ''));
+      const required = packet.coverage?.requiredResults ?? 0;
+      if (packet.items.length < required || packet.items.slice(0,required).some(i =>
+          !i.fields.result || packet.coverage?.shortened.includes(i.id)))
+        throw new ModelError('Для общего итога нужны все результаты. Увеличьте WORKER_CONTEXT_CHARS или сократите ответы.');
       const json = JSON.stringify(packet);
       if (packet.nextCursor || json.length > options.WORKER_CONTEXT_CHARS) {
         throw new ModelError('Контекст превышает лимит локальной модели. Уточните набор материалов или передайте задачу MCP-клиенту.');
@@ -225,6 +235,7 @@ export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: Abo
 
   try {
     const projectInfo = endpoints['GET /projects/{projectId}/manifest'].response.parse(await api(project + '/manifest'));
+    leases = !!projectInfo.limits.runLeaseSeconds;
     if (projectInfo.infobotNodeId === nodeId)
       throw new Error('Эту ноду обслуживает агент Инфобота. Выберите отдельную ноду для локального исполнителя.');
     let enabled = await active();
@@ -257,13 +268,39 @@ export async function worker(env: NodeJS.ProcessEnv, watch = false, signal?: Abo
   }
 }
 
+// Файлы читаются раздельно. Пустое поле не должно унаследовать пароль соседней ноды.
+export async function workerProfiles(paths:string[]) {
+  const profiles = await Promise.all(paths.map(async (path,index) => {
+    const raw = parseEnv(await readFile(path,'utf8'));
+    const parsed = config.safeParse(raw);
+    if (!parsed.success) throw new Error('Профиль ' + (index+1) + '. Проверьте поля ' + parsed.error.issues.map(i=>i.path.join('.')).join(', '));
+    return {...parsed.data, WORKER_CONTEXT_CHARS:String(parsed.data.WORKER_CONTEXT_CHARS)};
+  }));
+  if (new Set(profiles.map(p => p.WORKER_NODE)).size !== profiles.length)
+    throw new Error('Для каждого исполнителя нужна своя нода.');
+  if (new Set(profiles.map(p => new URL(p.PUBLIC_URL).origin + '/' + p.WORKER_PROJECT)).size !== 1)
+    throw new Error('Выберите профили одного проекта на одном сервере.');
+  return profiles;
+}
+
 if (import.meta.main) {
   const stop = new AbortController();
   for (const event of ['SIGINT','SIGTERM']) process.once(event, () => stop.abort());
   try {
-    const { values } = parseArgs({ options: { watch: { type: 'boolean' }, check: { type: 'boolean' } } });
-    const result = await worker(process.env, values.watch, stop.signal, values.check);
-    if (result) console.log(result);
+    const { values } = parseArgs({ options: { watch: { type: 'boolean' }, check: { type: 'boolean' },
+      profile: { type:'string', multiple:true } } });
+    const profiles = values.profile ? await workerProfiles(values.profile) : [process.env];
+    await Promise.all(profiles.map(async env => {
+      try {
+        const result = await worker(env, values.watch, stop.signal, values.check);
+        if (result) console.log(profiles.length>1 ? env.WORKER_NODE+' · '+result : result);
+      } catch (e) {
+        if (stop.signal.aborted) return;
+        if (profiles.length===1) throw e;
+        console.error(env.WORKER_NODE,'·',e instanceof z.ZodError ? 'Ответ сервера не соответствует контракту.' : (e as Error).message);
+        process.exitCode = 1;
+      }
+    }));
   } catch (e) {
     if (!stop.signal.aborted) {
       console.error(e instanceof z.ZodError ? 'Ответ сервера не соответствует контракту.' : (e as Error).message);

@@ -14,6 +14,8 @@ const timer = setInterval(async () => {
   draining=true;
   try { await app.events.drain(); }
   catch { console.error('Deadline event delivery unavailable'); }
+  try { await app.runs.drain(); }
+  catch { console.error('Project run recovery unavailable'); }
   finally { draining=false; }
 }, 3000);
 timer.unref();
