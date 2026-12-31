@@ -829,7 +829,7 @@ test('MOST public reader diagnostics are fresh and never issue credentials',asyn
 test('MOST snapshot: private export without a read credential, local draft, session and revocation',async()=>{
   const owner=browser(),peer=browser(),anon=browser();
   const auth={login:'snapshot-owner',password:'пароль-для-теста'};
-  await owner.call('POST','/auth/signup',{...auth,name:'Snapshot'});
+  await app.access.createUser({...auth,name:'Snapshot'}); await owner.call('POST','/auth/login',auth);
   await peer.call('POST','/auth/login',auth);
   const {id}=await owner.call('POST','/projects',{name:'Закрытый проект',requestId:'snapshot'});
   const path='/most/'+id;
