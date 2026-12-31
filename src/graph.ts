@@ -255,7 +255,14 @@ export class Graph {
         if (!r) throw new Fault(409, 'BASE_UNAVAILABLE', 'Исходная версия больше не хранится. Перечитайте объект и повторите правку.', { currentVersion: o.version });
         base = r.snapshot;
       }
+      const assessment = o.type === 'task' && ('planConfidence' in (op.patch.fields ?? {}) || 'planBasis' in (op.patch.fields ?? {}));
+      if (assessment && op.baseVersion !== o.version)
+        throw new Fault(409,'BASE_UNAVAILABLE','Перечитайте задачу и повторно сверьте её с планом.',{currentVersion:o.version});
       const { next, conflicts } = merge(base, o, op.patch);
+      if (o.type === 'task' && !assessment && (next.title !== o.title || ['description','contextTail'].some(k=>next.fields[k]!==o.fields[k]))) {
+        delete next.fields.planConfidence;
+        delete next.fields.planBasis;
+      }
       if (conflicts.length) throw conflict(o.version, conflicts);
       await this.#validate(tx, projectId, def, next, Object.keys(op.patch.fields ?? {}));
       return this.#save(tx, channel, me, o, def, state, { ...next, links });
@@ -389,6 +396,10 @@ export class Graph {
     return { objectId: o.id, version, eventId: await emit(tx, { projectId: o.project_id, objectId: o.id, kind: 'updated', version, changes, actorId: me.memberId, channel }) };
   }
   async #validate(tx: Sql, projectId: string, def: TypeDef, s: State, changed: string[], internal = false) {
+    if (def.fields.planConfidence && def.fields.planBasis &&
+        (changed.includes('planConfidence') !== changed.includes('planBasis') ||
+         (s.fields.planConfidence == null) !== (s.fields.planBasis == null)))
+      throw invalid('Оценка соответствия плану и её основание передаются вместе.', 'fields.planBasis');
     if (!s.title?.trim()) throw invalid('Заголовок не может быть пустым.', 'title');
     for (const k of changed) if (!Object.hasOwn(def.fields, k)) throw invalid(`Поля «${k}» нет у этого типа. Доступны: ${Object.keys(def.fields).join(', ')}.`, `fields.${k}`);
     for (const [k, f] of Object.entries(def.fields)) {
@@ -397,6 +408,8 @@ export class Graph {
       if (v === undefined || !changed.includes(k)) continue;
       if (f.readOnly && !internal) throw invalid(`Поле «${f.label}» заполняет сервер.`, path);
       const str = typeof v === 'string';
+      if (str && (k==='contextTail' || k==='planBasis') && (!v.trim() || v.length>(k==='contextTail'?800:400)))
+        throw invalid('Нужен краткий непустой текст.',path);
       const good = f.type === 'text' ? str && v.length <= 4000 : f.type === 'markdown' ? str : f.type === 'number' ? typeof v === 'number' : f.type === 'boolean' ? typeof v === 'boolean'
         : f.type === 'tags' ? Array.isArray(v) : f.type === 'enum' ? str && !!f.options?.some(o => o.value === v) : f.type === 'url' ? str && /^https?:\/\//.test(v) && URL.canParse(v)
         : f.type === 'date' ? str && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v)

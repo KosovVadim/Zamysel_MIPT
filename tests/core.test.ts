@@ -242,3 +242,43 @@ test('Общая ссылка, права, счётчики и отзыв', asyn
   await access.revokeShared(anna, id);
   await assert.rejects(access.previewInvite(token));
 });
+
+test('AX: task and selective wiki context, grounded confidence and invalidation',async()=>{
+  const {anna,projectId}=t;
+  const contextTail='После удачного подключения вспоминали кофемашину.';
+  const fields={contextTail,planConfidence:'high',planBasis:'Решение от 31 декабря — проверить поиск'};
+  const {objectId}=await t.create(anna,'task','Проверить поиск',fields);
+  const note=await t.create(anna,'note','Решение',{contextTail});
+  const plain=await t.create(anna,'note','Справка',{body:'Словарь'});
+  const hits=await t.search.search(anna,{projectId,mode:'search',text:'кофемашину'});
+  assert.ok([objectId,note.objectId].every(id=>hits.items.some(i=>i.id===id)));
+  assert.equal((await t.graph.get(anna,projectId,plain.objectId)).fields.contextTail,undefined);
+  for(const [type,values] of [['task',{planConfidence:'low'}],['task',{...fields,planConfidence:'maybe'}],['note',fields],['note',{contextTail:'x'.repeat(801)}]] as const)
+    await t.fail(anna,{op:'create',object:{type,title:'Недопустимо',fields:values}});
+  await t.ok(anna,{op:'patch',objectId,baseVersion:1,patch:{fields:{status:'doing'}}});
+  assert.equal((await t.graph.get(anna,projectId,objectId)).fields.planConfidence,'high');
+  await t.ok(anna,{op:'patch',objectId,baseVersion:2,patch:{title:'Новая цель'}});
+  const updated=await t.graph.get(anna,projectId,objectId);
+  assert.equal(updated.fields.planConfidence,undefined);
+  assert.equal(updated.fields.planBasis,undefined);
+  assert.equal(updated.fields.contextTail,contextTail);
+  await t.fail(anna,{op:'patch',objectId,baseVersion:2,patch:{fields}});
+});
+
+test('AX: upgrade existing task and wiki schemas once, preserving custom fields',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const sql=await readFile(new URL('../migrations/012_task_context.sql',import.meta.url),'utf8');
+  const {id}=await t.access.createProject(t.anna,{name:'Архив',requestId:'ax-legacy'});
+  await t.db.query(`update schemas set definition=jsonb_set(definition::jsonb,'{fields}',
+    ((definition->'fields')::jsonb - 'contextTail' - 'planConfidence' - 'planBasis') ||
+    '{"custom":{"type":"text","label":"Особое"}}'::jsonb)::json where project_id=$1 and type in ('task','note')`,[id]);
+  await t.db.exec(sql);
+  await t.db.exec(sql);
+  for(const type of ['task','note']){
+    const schema=await t.graph.schema(t.anna,id,type);
+    assert.equal(schema.version,2);
+    assert.equal(schema.fields.custom.label,'Особое');
+    assert.equal(schema.fields.contextTail.type,'text');
+    assert.equal(!!schema.fields.planConfidence,type==='task');
+  }
+});

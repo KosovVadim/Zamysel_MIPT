@@ -1,3 +1,4 @@
+import { AX_RULES } from './preset.ts';
 // MCP adapter for the shared Zamysel tool catalog.
 import { McpServer } from '@modelcontextprotocol/server';
 import { randomUUID } from 'node:crypto';
@@ -8,6 +9,7 @@ import { projectTools } from './project-tools.ts';
 
 export const INSTRUCTIONS = `«Физтех.Замысел» — общая память проекта для людей и их личных агентов. Ты действуешь от имени своего пользователя.
 
+${AX_RULES} Поля передавай в object.fields или patch.fields.
 Порядок работы:
 1. Первый вход или смена проекта: projects op=list, затем op=manifest. Manifest даёт типы, представления, навыки, твой memberId и курсор. Весь проект заранее не выгружай.
 2. Вопрос: query. mode=search ищет по смыслу, mode=list даёт структурный список (например «что мне передали» — filters={types:["task"], assigneeId:<selfMemberId>}; тот же filters передавай в sync), mode=get открывает карточку по ID. Отвечай по найденным данным и давай ссылку на объект или источник с датой проверки. Если совпадение слабое или данных нет, так и скажи.

@@ -1,3 +1,4 @@
+import { AX_RULES } from './preset.ts';
 import { mostCatalog } from './project-tools.ts';
 import {availableMostTools as available,mostToolDefinition as definition,describeMostTool as describe} from "./most-tools.ts";
 import type {EndpointKey} from './contract.ts';
@@ -123,7 +124,7 @@ export async function most(
   actions.get = { ...read('get'), params: ['id'] };
   const linkMode=headers.get('Most-Write');
   if (linkMode==='save') {
-    actions.save={method:'POST',href:path+'?action=save',maxBatch:50,atomic:true,
+    actions.save={contextRules:AX_RULES,method:'POST',href:path+'?action=save',maxBatch:50,atomic:true,
       body:{requestId:'<unique-id>',draft:[{type:'task',title:'<title>'}]},
       retry:'Reuse requestId and the identical body. A file must be sent separately.'};
     actions.enqueue={method:'POST',href:path+'?action=enqueue',body:{requestId:'<unique-id>',draft:[{type:'note',title:'<title>'}]},
@@ -150,6 +151,7 @@ export async function most(
           },
         ],
       },
+      contextRules: AX_RULES,
       patch:
         'Use op=patch with requestId, objectId, baseVersion and patch.fields. Reuse requestId only for an identical retry.',
     };
@@ -227,8 +229,8 @@ export async function most(
                     baseVersion: item.version,
                     fields:
                       item.type === 'task'
-                        ? ['status', 'dueDate', 'assigneeId', 'description', 'result']
-                        : ['summary', 'body'],
+                        ? ['status', 'dueDate', 'assigneeId', 'description', 'result', 'contextTail', 'planConfidence', 'planBasis']
+                        : ['summary', 'body', 'contextTail'],
                   },
                 }
               : {}),

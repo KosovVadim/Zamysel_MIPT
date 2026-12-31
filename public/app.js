@@ -1910,8 +1910,12 @@ function openObject(p, id, depth) {
       isTask ? quick() : '',
       report ? h('section',{class:'answer-card'},h('h2',{},'Ответ Инфобота'),h('p',{class:'text'},report.answer),
         evidence(report,target=>openObject(p,target),o.title)) : '',
+      ...(['task','note'].includes(o.type) && (o.fields.contextTail || o.fields.planConfidence) ?
+        [h('details',{},h('summary',{},'Контекст и основания'),
+          ...['contextTail','planConfidence','planBasis'].filter(k=>def.fields[k] && o.fields[k]).map(k=>
+            h('section',{},h('h2',{},def.fields[k].label),value(p,def.fields[k],o.fields[k]))))] : []),
       ...Object.entries(def.fields)
-        .filter(([k]) => !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '')
+        .filter(([k]) => !(['task','note'].includes(o.type) && ['contextTail','planConfidence','planBasis'].includes(k)) && !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '')
         .map(([k, f]) => h('section', {}, o.type === 'note' && k === 'body' ? null : h('h2', {}, f.label), value(p, f, o.fields[k]))),
       o.file ? filePart(p, o, pages, () => alive) : '',
       !(isTask || def.relations.context || extra.length) ? '' :
@@ -2225,7 +2229,7 @@ async function edit(p, type, o, def, initial = {}, sourceId) {
     return h('textarea', { ...a, rows: f.type === 'markdown' ? 6 : 1, ...(k === 'title' ? { maxlength: 300 } : {}) });
   };
   const rows = Object.entries(fields)
-    .filter(([, f]) => !f.readOnly)
+    .filter(([k, f]) => !f.readOnly && !(['task','note'].includes(type) && ['contextTail','planConfidence','planBasis'].includes(k)))
     .map(([k, f]) => {
       const c = (controls[k] = control(k, f));
       write(

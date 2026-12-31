@@ -5,7 +5,7 @@ const params = new URLSearchParams(location.hash.slice(1));
 let draft = Object.fromEntries(params);
 const endpoint = location.pathname + location.search;
 history.replaceState(null, '', endpoint);
-const labels = {assigneeId:'ID исполнителя',title:'Заголовок', description:'Описание', result:'Результат', body:'Текст', status:'Статус', dueDate:'Срок'};
+const labels = {contextTail:'Контекст возникновения',planConfidence:'Уверенность в соответствии плану',planBasis:'Основание оценки',assigneeId:'ID исполнителя',title:'Заголовок', description:'Описание', result:'Результат', body:'Текст', status:'Статус', dueDate:'Срок'};
 const statuses = {todo:'К работе', doing:'В работе', blocked:'Есть препятствие', done:'Готово'};
 
 async function send(action) {
