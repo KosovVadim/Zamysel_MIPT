@@ -134,7 +134,7 @@ export function welcome(root, name, emblem, color, finish, projectId) {
     });
     show(1, 'Подключить ассистента',
       'Скопируй запрос и отправь его в чат с ассистентом, чтобы подключить его к проекту «' + name + '».',
-      [field,status], [copyPrompt, button('Чат не открывает ссылки', () => location.assign('/most/'+projectId+'#snapshot'), 'later'), button('Подключить через MCP', intro, 'manualMcp'), skip()], leave);
+      [field,status], [copyPrompt, button('Подключить через MCP', intro, 'manualMcp'), skip()], leave);
   }
   async function waitForRead(pairingId) {
     const open = button('Открыть проект', leave, 'later');
