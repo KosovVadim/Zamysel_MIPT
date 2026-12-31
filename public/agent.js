@@ -33,6 +33,42 @@ $('#copy').onclick = async () => {
     $('#prompt').select();
   }
 };
+const preview=h('textarea',{readonly:true,hidden:true,rows:8,'aria-label':'Снимок для чата'});
+const snapshotStatus=h('p',{role:'status'});
+const prepare=h('button',{type:'button'},'Показать снимок');
+const copySnapshot=h('button',{type:'button',hidden:true},'Скопировать снимок');
+const offline=h('details',{},h('summary',{},'Без веб-доступа · Алиса и другие чаты'),
+  h('p',{},'В чат попадёт текст проекта и до 15 последних задач и заметок. Проверьте содержимое перед отправкой. Чтобы обновить данные, скопируйте новый снимок.'),
+  prepare,snapshotStatus,preview,copySnapshot);
+$('#access').after(offline);
+offline.hidden=true;
+let generation=0;
+function clearSnapshot(){
+  generation++;
+  preview.value='';
+  preview.hidden=copySnapshot.hidden=true;
+  snapshotStatus.textContent='';
+  prepare.disabled=false;
+}
+offline.ontoggle=()=>{if(!offline.open)clearSnapshot();};
+prepare.onclick=async()=>{
+  clearSnapshot();
+  const current=generation;
+  prepare.disabled=true;
+  try {
+    const data=await device('snapshot');
+    if(current!==generation)return;
+    preview.value=data.prompt;
+    preview.hidden=copySnapshot.hidden=false;
+    snapshotStatus.textContent='Карточек: '+data.count+(data.more?' (последние 15)':'')+'. Черновики можно подтвердить в этом браузере в течение 24 часов, пока открыта сессия.';
+    prepare.textContent='Обновить снимок';
+  }catch(e){if(current===generation)snapshotStatus.textContent=e.message;}
+  finally{if(current===generation)prepare.disabled=false;}
+};
+copySnapshot.onclick=async()=>{
+  if(await copy(preview.value))snapshotStatus.textContent='Скопировано. Вставьте текст в чат.';
+  else {preview.select();snapshotStatus.textContent='Скопируйте выделенный текст вручную.';}
+};
 let approval = 0;
 const manualCode=$('#approve input');
 // The dedicated address only shows the choice. Consent still requires checking the box.
@@ -64,6 +100,7 @@ $('#revoke').onclick = async () => {
   try {
     ++approval;
     await device('revoke');
+    clearSnapshot();
     feedback.textContent = 'Доступ закрыт.';
   } catch (e) {
     feedback.textContent = e.message;
@@ -261,6 +298,8 @@ async function run(op, requested = mode) {
       canPair = info.canPair;
       extraTools = info.actions.call?.tools || [];
       updateToolPanel();
+      offline.hidden=!canPair;
+      offline.open=canPair && location.hash==='#snapshot';
       $('#access').hidden = !canPair;
       $('#access').open = info.canPair && location.hash === '#access';
       key = 'most:1:' + id + ':' + mine;
@@ -355,6 +394,8 @@ async function run(op, requested = mode) {
       $('h1').textContent = titles.mine;
       for (const s of ['nav', '#search', '#create']) $(s).hidden = true;
       $('#access').hidden = true;
+      offline.hidden = true;
+      clearSnapshot();
       $('#project').textContent = 'Замысел';
       $('#project').href = '/';
       form.reset();

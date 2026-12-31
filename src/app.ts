@@ -1,7 +1,7 @@
 import {mostCatalog} from './project-tools.ts';
 import { mostJobs } from './most-jobs.ts';
 import { automate, mostDraft, draftGuide, draftRules } from './most-draft.ts';
-import {activate,device,pairedUser,issueLink,webCredentials} from './most-device.ts';
+import {activate,device,pairedUser,issueLink,snapshot,webCredentials} from './most-device.ts';
 import {delta,most,mostLink,negotiate,stream,waitForEvent} from './most.ts';
 import { deadlineEvents } from './deadline-events.ts';
 import { inviteImage, inviteMeta } from './invite-card.ts';
@@ -531,6 +531,11 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       if (request.method !== 'POST') throw notFound();
       const body = await json(request, 1024);
       const action = body?.action;
+      if (action === 'snapshot') {
+        meta.op='most.snapshot';
+        rate('snapshot:'+meta.ip,30,300);
+        return snapshot(app,id,cookie(request),origin,headers);
+      }
       if (action === 'issue') {
         meta.op='most.html.issue';
         rate('issue:'+meta.ip,60,300);

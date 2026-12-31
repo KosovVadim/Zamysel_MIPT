@@ -43,4 +43,11 @@ test('MOST: plain text links, human approval and one atomic batch',async t=>{
   await save.click();
   await page.getByText('Сохранено в проекте.',{exact:true}).waitFor();
   assert.equal(await count(),2);
+  await page.goto(path+'#snapshot');
+  await page.getByRole('button',{name:'Показать снимок'}).click({timeout:10000});
+  const snapshot=page.getByLabel('Снимок для чата');
+  await snapshot.waitFor({timeout:8000});
+  assert.ok((await snapshot.inputValue()).includes(batch[0].title));
+  assert.equal((await snapshot.inputValue()).includes(nonce),false);
+  assert.equal(await count(),2);
 });

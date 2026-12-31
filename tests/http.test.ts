@@ -825,3 +825,33 @@ test('MOST public reader diagnostics are fresh and never issue credentials',asyn
   assert.notEqual(html,await (await fetch(origin+'/most-check')).text());
   assert.equal(await (await fetch(origin+'/most-check',{method:'HEAD'})).text(),'');
 });
+
+test('MOST snapshot: private export without a read credential, local draft, session and revocation',async()=>{
+  const owner=browser(),peer=browser(),anon=browser();
+  const auth={login:'snapshot-owner',password:'пароль-для-теста'};
+  await owner.call('POST','/auth/signup',{...auth,name:'Snapshot'});
+  await peer.call('POST','/auth/login',auth);
+  const {id}=await owner.call('POST','/projects',{name:'Закрытый проект',requestId:'snapshot'});
+  const path='/most/'+id;
+  const snapshot=(who:ReturnType<typeof browser>)=>who.raw('POST',path+'/device',{action:'snapshot'});
+  assert.equal((await snapshot(anon)).status,401);
+  assert.equal((await owner.raw('POST',path+'/device',{action:'snapshot'},{Origin:'https://example.org'})).status,403);
+  const res=await snapshot(owner);
+  assert.equal(res.status,200);
+  assert.match(res.headers.get('cache-control')!,/no-store/);
+  const {prompt,count}=await res.json();
+  assert.equal(count,0);
+  assert.match(prompt,/Закрытый проект/);
+  assert.doesNotMatch(prompt,/[?&](connect|project|grant|access)=/);
+  const ref=/[?]draft=([a-f0-9-]+)#/.exec(prompt)![1];
+  const draft=path+'?draft='+ref;
+  const save={action:'save',draft:{type:'task',title:'Привет, Алиса'}};
+  assert.equal((await peer.raw('POST',draft,save)).status,403);
+  assert.equal((await anon.raw('GET',path+'?grant='+ref)).status,401);
+  assert.equal((await owner.raw('POST',draft,save)).status,200);
+  const fresh=await (await snapshot(owner)).json();
+  assert.equal(fresh.count,1);
+  assert.match(fresh.prompt,/Привет, Алиса/);
+  await owner.raw('POST',path+'/device',{action:'revoke'});
+  assert.equal((await owner.raw('POST',draft,save)).status,403);
+});
