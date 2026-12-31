@@ -19,7 +19,10 @@ test('MOST queue: delegation, per-agent FIFO, rollback, replay, restart and revo
     const {pairingId}=await (await device('approve',{code,automation})).json();
     assert.ok((await api('?project='+nonce)).ok);
     const headers={'Most-Project':nonce};
-    return {pairingId,enqueue:(requestId:string,draft:unknown)=>api('?action=enqueue',{requestId,draft},headers),
+    return {pairingId,
+      submit:(body:object)=>api('?action=enqueue',body,headers),
+      jobs:()=>api('?action=jobs',undefined,headers),
+      enqueue:(requestId:string,draft:unknown)=>api('?action=enqueue',{requestId,draft},headers),
       save:(requestId:string,draft:unknown)=>api('?action=save',{requestId,draft},headers),
       job:(id:string)=>api('?action=job&jobId='+id,undefined,headers),
       html:(id:string)=>api('?project='+nonce+'&action=job&jobId='+id),
@@ -64,6 +67,30 @@ test('MOST queue: delegation, per-agent FIFO, rollback, replay, restart and revo
   assert.equal(result.receipt.error.code,'VERSION_CONFLICT');
   assert.equal((await objects()).length,2);
   assert.ok((await objects()).every(o=>o.updated_by===w.borisId));
+  const call={tool:'query',args:{mode:'list'}};
+  assert.equal((await basic.submit({requestId:'blocked',call})).status,403);
+  assert.equal((await a.submit({requestId:'foreign',call:{tool:'query',args:{projectId:w.projectId}}})).status,403);
+  const illegal=await (await a.submit({requestId:'mut',call:{tool:'mutate',args:{operations:[]}}})).json();
+  await app.jobs.drain();
+  assert.equal((await (await a.job(illegal.jobId)).json()).receipt.error.code,'PROJECT_SCOPE');
+  const afterCursor=(await app.graph.manifest(w.boris,w.projectId)).cursor;
+  const trigger={requestId:'observe',call,afterCursor};
+  const watch=await (await a.submit(trigger)).json();
+  assert.equal((await (await a.submit(trigger)).json()).jobId,watch.jobId);
+  await app.jobs.drain();
+  assert.equal((await (await a.job(watch.jobId)).json()).state,'queued');
+  assert.equal((await (await a.jobs()).json()).items[0].jobId,watch.jobId);
+  assert.ok(!(await (await b.jobs()).json()).items.some((item:any)=>item.jobId===watch.jobId));
+  assert.equal((await b.save('signal',{type:'note',title:'Сигнал'})).status,200);
+  await w.db.query('update most_jobs set ready_at=now() where id=$1',[watch.jobId]);
+  await app.jobs.drain();
+  const report=await (await a.job(watch.jobId)).json();
+  assert.equal(report.state,'done',JSON.stringify(report));
+  assert.ok(report.receipt.result.items.some((o:any)=>o.title==='Сигнал'));
+  const scheduled=await (await a.submit({requestId:'scheduled',draft:{type:'note',title:'Ответ'},afterCursor})).json();
+  await Promise.all([app.jobs.drain(),app.jobs.drain()]);
+  assert.equal((await (await a.job(scheduled.jobId)).json()).state,'done');
+  assert.equal((await w.db.query("select id from objects where title='Ответ'")).length,1);
   const pending=await (await a.enqueue('last',card)).json();
   await device('revoke');
   assert.equal(await restart.drain(),0);

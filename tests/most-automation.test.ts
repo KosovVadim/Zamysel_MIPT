@@ -132,3 +132,19 @@ test('MOST watcher: real SSE, acknowledged restart, long poll fallback and stop'
   await control('revoke');
   await assert.rejects(client.download(upload.fileId),{status:401});
 });
+
+test('MOST follow: retries a failed read without advancing past an unacknowledged event',async()=>{
+  const modulePath='../scripts/most-follow.mjs';
+  const {mostClient}=await import(modulePath);
+  const controller=new AbortController(), seen:string[]=[], checkpoints:string[]=[];
+  const request=async(_url:string,options:RequestInit)=>{
+    seen.push(new Headers(options.headers).get('Most-Cursor')!);
+    if(seen.length===1) return new Response('unavailable',{status:503});
+    return Response.json({cursor:'next',events:[{eventId:'one'}],hasMore:false});
+  };
+  const client=mostClient('https://example.org/most/'+'a'.repeat(36)+'?project='+'x'.repeat(43),request);
+  await client.follow({cursor:'before',signal:controller.signal,onChange:async()=>controller.abort(),
+    checkpoint:async(cursor:string)=>checkpoints.push(cursor)});
+  assert.deepEqual(seen,['before','before']);
+  assert.deepEqual(checkpoints,['next']);
+});

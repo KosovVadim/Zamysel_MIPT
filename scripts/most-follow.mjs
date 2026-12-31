@@ -1,4 +1,5 @@
 // Usage: MOST_LINK=... MOST_STATE=... node scripts/most-follow.mjs [local-handler.mjs]
+import { setTimeout as sleep } from 'node:timers/promises';
 import { readFile,writeFile,rename,mkdir } from 'node:fs/promises';
 import { dirname,resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,15 +18,17 @@ export function mostClient(link,request=fetch) {
     if(cursor) headers['Most-Cursor']=cursor;
     if(body) headers['Content-Type']='application/json';
     const response=await request(path+'?action='+action,{redirect:'error',headers,method:body?'POST':'GET',
-      body:body?JSON.stringify(body):undefined,signal:signal||AbortSignal.timeout(30000)});
-    const data=await response.json();
+      body:body?JSON.stringify(body):undefined,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000)});
+    const data=await response.json().catch(error=>{throw Object.assign(error,{status:response.status});});
     if(!response.ok) throw Object.assign(Error(data.error?.code||'MOST'),{status:response.status});
     return data;
   }
   return {
     key:createHash('sha256').update(path+':'+nonce).digest('hex'),
     send,
-    enqueue:(draft,requestId)=>send('enqueue',{body:{draft,requestId}}),
+    enqueue:(draft,requestId,afterCursor)=>send('enqueue',{body:{draft,requestId,afterCursor}}),
+    delegate:(tool,args,requestId,afterCursor)=>send('enqueue',{body:{requestId,call:{tool,args},afterCursor}}),
+    jobs:()=>send('jobs'),
     job:jobId=>send('job&jobId='+encodeURIComponent(jobId)),
     cancel:jobId=>send('cancel',{body:{jobId}}),
     save:(draft,requestId)=>send('save',{body:{draft,requestId}}),
@@ -45,11 +48,22 @@ export function mostClient(link,request=fetch) {
     },
     async follow({cursor,onChange,checkpoint,signal,stream=true}) {
       // Capture the baseline before the initial snapshot so concurrent writes are replayed.
+      // Retry only transport failures of reads. Never replay a handler or checkpoint here.
+      async function read(action) {
+        for(let attempt=0;;attempt++) {
+          try { return await send(action,{cursor,signal}); }
+          catch(error) {
+            const transient=error.status===429 || error.status>=500 || error.name==='TimeoutError' || error instanceof TypeError;
+            if(!transient || signal?.aborted || attempt>=3) throw error;
+            await sleep(500*2**attempt,undefined,{signal});
+          }
+        }
+      }
       async function drain() {
         for(;;) {
-          const page=await send('changes',{cursor,signal});
+          const page=await read('changes');
           if(!cursor||page.reset) {
-            const context=await send('context',{signal});
+            const context=await read('context');
             await onChange({kind:'reset',project:context.project,context:context.result,cursor:page.cursor});
           } else if(page.events.length) {
             await onChange({kind:'changes',events:page.events,cursor:page.cursor});

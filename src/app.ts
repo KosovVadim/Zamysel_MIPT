@@ -1,5 +1,6 @@
+import {mostCatalog} from './project-tools.ts';
 import { mostJobs } from './most-jobs.ts';
-import { automate, mostDraft, draftGuide } from './most-draft.ts';
+import { automate, mostDraft, draftGuide, draftRules } from './most-draft.ts';
 import {activate,device,pairedUser,issueLink,webCredentials} from './most-device.ts';
 import {delta,most,mostLink,negotiate,stream,waitForEvent} from './most.ts';
 import { deadlineEvents } from './deadline-events.ts';
@@ -36,7 +37,12 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
   const sessionCookie = (value: string | null) => cookieValue(cookieName, value, LIMITS.sessionDays * 86_400, 'Strict');
   const bot = infobotConfig();
   const access = new Access(o.db, origin, o.secret), graph = new Graph(o.db, bot), search = new Search(o.db, o.embedder), oauth = new OAuth(o.db, access, origin);
-  const jobs=mostJobs(graph);
+  const jobs=mostJobs(graph,async(project,userId,call,trace):Promise<object>=>{
+    // The GET catalog excludes all admin and write variants, even for owners.
+    return mostCatalog(app,{userId,channel:'web'},
+      {channel:'most',scope:project,owner:false,expanded:false,method:'GET'},
+      {action:'invoke',...call},trace);
+  });
   const events = deadlineEvents(o.db,o.secret,o.eventSender);
   const social = new SocialSignIn(o.db, access, origin, o.socialSignIn ?? {}, o.providerFetch);
   const files = new Files({ db: o.db, graph, dir: o.filesDir, origin, embedder: o.embedder });
@@ -323,6 +329,8 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         return waitForEvent(app,identify,ctx,id,since,request,headers,Number(url.searchParams.get('timeout')??25));
       if (action==='changes' && request.headers.get('accept')==='text/event-stream')
         return stream(app,identify,ctx,id,since,request,headers);
+      if (action==='jobs' && user.automation)
+        return Response.json({items:await jobs.recent(user.pairingId)},{headers});
       if (action==='job' && user.automation)
         return Response.json(await jobs.get(user.pairingId,url.searchParams.get('jobId')??''),{headers});
       if (action==='download' && user.automation) {
@@ -361,9 +369,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       if (request.method !== 'GET') return page('Только чтение.',405);
       // Some web readers discard short HTML. Keep the same authorization and private headers.
       const agentJSON=url.searchParams.get('format')==='json';
-      const jsonPage=(data:unknown)=>{
+      const jsonPage=(data:unknown,status=200)=>{
         headers.set('Content-Type','application/json; charset=utf-8');
-        return Response.json(data,{headers});
+        return Response.json(data,{headers,status});
       };
       const codeOnly = url.searchParams.has('connect');
       const readOnly = url.searchParams.has('project');
@@ -406,7 +414,11 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
           if (request.signal.aborted) return new Response(null,{status:499,headers});
           if (pending) {
             meta.op='most.html.wait_timeout';
-            const retry = escape(origin+path+'?project='+encodeURIComponent(nonce)+'&retry='+randomUUID());
+            const fresh=origin+path+'?project='+encodeURIComponent(nonce)+'&retry='+randomUUID();
+            if(agentJSON) return jsonPage({state:'waiting',nextUrl:fresh+'&format=json',
+              instructions:'Только после подтверждения открой nextUrl. Не публикуй адрес.'},
+              202);
+            const retry = escape(fresh);
             return page('<h1>Ожидание подтверждения</h1><p>Покажи код с первой страницы. Только после подтверждения пользователем открой ссылку ниже.</p><a href="'+retry+'">Прочитать проект после подтверждения</a>',202);
           }
           // No notification grants access. Always revalidate membership, session and approval below.
@@ -415,9 +427,9 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
         if (pending && codeOnly) {
           meta.op='most.html.code';
           if(agentJSON) return jsonPage({state:'waiting',code:credentials.code,instructions:'Покажи только код. После подтверждения открой вторую ссылку.'});
-          return page('<h1>Код подключения: '+credentials.code+'</h1><p>Покажи только код. Дождись подтверждения и открой вторую ссылку из сообщения пользователя.</p>');
+          return page('<h1>Код подключения: '+credentials.code+'</h1><p>Покажи только восемь цифр. Код действует до пяти минут с момента выдачи запроса. Остановись. После «ввёл» открой вторую ссылку из исходного сообщения. Не обновляй первую. Не ищи ссылки в поисковой строке.</p>');
         }
-        if (codeOnly) return page('Код уже использован или истёк. После подтверждения открой вторую ссылку.',410);
+        if (codeOnly) return page('Код уже использован или истёк. После подтверждения открой вторую ссылку. Если подтверждения не было, попроси новый запрос через «Скопировать запрос».',410);
         if (pending) {
           meta.op='most.html.pending';
           return page('<h1>Код подключения: '+credentials.code+'</h1><p>Покажи только код. После подтверждения снова открой исходную ссылку пользователя. Не публикуй адрес.</p>');
@@ -432,28 +444,35 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
       }
       rate('user:' + user.userId,600,60);
       const action = url.searchParams.get('action') || 'overview';
-      if (!['overview','mine','tasks','notes','context','search','get','history','tools','inspect','invoke','changes','file','job'].includes(action)) return page('Действие недоступно.',403);
+      if (!['overview','mine','tasks','notes','context','search','get','history','tools','inspect','invoke','changes','file','job','jobs'].includes(action)) return page('Действие недоступно.',403);
       const raw: Record<string,string> = {action};
       for (const field of ['id','text','page','tool','args']) {
         const value = url.searchParams.get(field);
         if (value !== null) raw[field]=value;
       }
       const ctx = {userId:user.userId,channel:'web' as const};
-      const link = (action: string, extra = '') => escape(path+(nonce !== null ? (readOnly ? '?project=' : '?access=')+encodeURIComponent(nonce) : '?grant='+encodeURIComponent(grant))+'&action='+action+extra);
-      let resume='', data: {result:unknown};
+      const address = (action:string,extra='') => origin+path+(nonce !== null ? (readOnly ? '?project=' : '?access=')+encodeURIComponent(nonce) : '?grant='+encodeURIComponent(grant))+'&action='+action+extra+(agentJSON?'&format=json':'');
+      const link=(action:string,extra='')=>escape(address(action,extra));
+      let resume='', continuation:string|undefined, data: {result:unknown};
       try {
-        if (action==='job') {
+        if (action==='jobs') {
+          if (!user.automation) throw new Fault(403,'PROJECT_SCOPE','Очередь недоступна.');
+          data={result:{items:await jobs.recent(user.pairingId)}};
+        } else if (action==='job') {
           if (!user.automation) throw new Fault(403,'PROJECT_SCOPE','Очередь недоступна.');
           const job=await jobs.get(user.pairingId,url.searchParams.get('jobId')??'');
           data={result:job};
-          if(job.state==='queued') resume='<a href="'+link('job','&jobId='+job.jobId+'&retry='+randomUUID())+'">Проверить исполнение</a>';
+          if(job.state==='queued') continuation=address('job','&jobId='+job.jobId+'&retry='+randomUUID());
+          if(continuation) resume='<a href="'+escape(continuation)+'">Проверить исполнение</a>';
         } else if (action==='changes') {
           const since=url.searchParams.get('since');
           if (!since) throw new Fault(422,'VALIDATION','Используйте ссылку изменений из обзора.');
           const delivery=await delta(app,ctx,id,since);
           data={result:delivery};
-          resume=delivery.reset ? '<a href="'+link('overview')+'">Обновить контекст</a>' :
-            '<a href="'+link('changes','&since='+encodeURIComponent(delivery.cursor)+'&retry='+randomUUID())+'">'+
+          continuation=delivery.reset ? address('overview','&retry='+randomUUID()) :
+            address('changes','&since='+encodeURIComponent(delivery.cursor)+'&retry='+randomUUID());
+          resume=delivery.reset ? '<a href="'+escape(continuation)+'">Обновить контекст</a>' :
+            '<a href="'+escape(continuation)+'">'+
             (delivery.hasMore?'Следующая порция изменений':'Изменения после этого ответа')+'</a>';
         } else if (action==='file') {
           if (!user.automation && !user.expanded) throw new Fault(403,'PROJECT_SCOPE','Нет доступа к содержимому файлов.');
@@ -464,7 +483,8 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
           const manifest = await app.graph.manifest(ctx,id);
           const listed = await app.graph.list(ctx,{projectId:id,mode:'list',filters:{types:['task','note']},sort:'updated',limit:15,cursor:raw.page});
           data = {result:{project:{id,name:manifest.name,description:manifest.description},...listed}};
-          resume='<a href="'+link('changes','&since='+encodeURIComponent(manifest.cursor)+'&retry='+randomUUID())+'">Изменения с этого обзора</a>';
+          continuation=address('changes','&since='+encodeURIComponent(manifest.cursor)+'&retry='+randomUUID());
+          resume='<a href="'+escape(continuation)+'">Изменения с этого обзора</a>';
         } else {
           const result = await most(app,ctx,id,raw,'',meta.traceId,
             new Request(origin+path),new Headers({'Most-Write':user.automation?'save':'draft'}),false,user.expanded,async()=>{throw notFound();});
@@ -487,9 +507,11 @@ export async function createApp(o: { db: Database; publicUrl: string; secret: st
             '<a href="'+link('inspect','&tool='+encodeURIComponent(t.name))+'">'+escape(t.name)+'</a>').join(' ') : '')
         : '';
       const transport=(user.automation || user.expanded ? '<p>Чтение файлов: action=file, id и page от 1.</p>' : '')+
-        (user.automation && nonce ? '<p>Для клиента с HTTP разрешена запись без подтверждения по запросу пользователя. POST на этот же путь с единственным параметром ?action=save. Заголовок Most-Project — значение project из исходного URL. JSON: {"requestId":"новый уникальный ключ","draft":объект или массив правок}. При повторе сохраните ключ и тело. Проверьте ok. Для отложенной обработки задач и заметок отправьте такое же тело на ?action=enqueue вместо save. Сохраните jobId. Проверьте action=job и jobId на странице чтения. Только done означает успех. Для отмены ожидающего поручения POST ?action=cancel с jobId в JSON. Если доступен только просмотр ссылок, используйте черновик.</p>' : '');
-      if(agentJSON) return jsonPage({state:'ready',action,result:data.result,nextPage:next??null});
-      return page('<h1>МОСТ — чтение проекта</h1><nav>'+['overview','mine','tasks','notes','context','history','tools'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav>'+resume+transport+guide+'<p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
+        (user.automation && nonce ? '<p>Для клиента с HTTP разрешена запись без подтверждения по запросу пользователя. POST на этот же путь с единственным параметром ?action=save. Заголовок Most-Project — значение project из исходного URL. JSON: {"requestId":"новый уникальный ключ","draft":объект или массив правок}. При повторе сохраните ключ и тело. Проверьте ok. Для отложенной обработки задач и заметок отправьте такое же тело на ?action=enqueue вместо save. Сохраните jobId. action=jobs возвращает последние 50 поручений. Для чтения вместо draft передайте call с tool и args из каталога GET. Чтобы дождаться следующего изменения, добавьте afterCursor из manifest. До события очередь этого подключения ждёт. Проверьте action=job и jobId на странице чтения. Только done означает успех. Для отмены ожидающего поручения POST ?action=cancel с jobId в JSON. Если доступен только просмотр ссылок, используйте черновик.</p>' : '');
+      const reading='Подключение подтверждено. Код больше не нужен. Ответь по данным проекта. В обзоре до 15 последних задач и заметок. Пустая выборка не означает, что весь проект пуст. Для следующего визита сохрани ссылку изменений внутри чата. Если она потеряна, открой вторую ссылку исходного запроса для нового обзора.';
+      if(agentJSON) return jsonPage({state:'ready',action,reading,draft:draftRules(origin+path,user),continuation,result:data.result,nextPage:next??null,
+        ...(next?{nextUrl:address(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))}:{})});
+      return page('<h1>МОСТ — чтение проекта</h1><p>'+reading+'</p><nav>'+['overview','mine','tasks','notes','context','history','tools'].map(a=>'<a href="'+link(a)+'">'+a+'</a>').join(' ')+'</nav>'+resume+transport+guide+'<p>overview — последние задачи и заметки всего проекта; mine — только назначенные вам задачи. Для поиска добавьте action=search и text, кодируя поисковую фразу через URL-encoding. Пустой поиск возвращает обзор. Для объекта action=get и id.</p>'+draftGuide(escape(origin+path),user)+'<pre>'+escape(JSON.stringify(data.result,null,2) ?? '')+'</pre>'+(next?'<a href="'+link(action,'&page='+encodeURIComponent(next)+(raw.text?.trim()?'&text='+encodeURIComponent(raw.text):''))+'">Следующая страница</a>':''));
     }
     if (path.endsWith('/device')) {
       sameOrigin(request);

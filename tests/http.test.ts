@@ -518,6 +518,9 @@ test('MOST HTML: cookie-free pairing, approval, read scope and revocation', asyn
   assert.equal((await owner.raw('POST',path+'/device',{action:'approve',code:pending.code})).status,200);
   const ready=await (await fetch(pending.nextUrl)).json();
   assert.equal(ready.state,'ready');
+  assert.match(ready.draft.prefix,/\?draft=[a-f0-9-]+#$/);
+  assert.match(ready.draft.rules.join(' '),/без Markdown/);
+  assert.equal((await (await fetch(ready.continuation)).json()).action,'changes');
   assert.match(JSON.stringify(ready.result),/Привет, мир/);
   const pair = await anon.raw('GET',path+'?html=pair&nonce='+randomUUID());
   assert.equal(pair.status,200);
@@ -545,6 +548,8 @@ test('MOST HTML: cookie-free pairing, approval, read scope and revocation', asyn
   assert.equal(overview.status,200);
   const body = await overview.text();
   assert.match(body,/HTML private project/);
+  assert.match(body,/Ссылку открывает и сохраняет человек/);
+  assert.match(body,/без Markdown/);
   assert.match(body,/Привет, мир/);
   assert.match(body,/Сдать проект/);
   assert.equal((await fetch(otherUrl)).status,401);
