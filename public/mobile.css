@@ -1007,3 +1007,25 @@ button:active:not(:disabled) {
   .sheet.morph-origin:not(.copied) > :is(.body, header, .row) { animation: none; opacity: var(--reveal, 1); }
   .leaving .sheet.popover.morph-origin { scale: none; opacity: 1; transition: none; }
 }
+
+/* Task details use the same controls and surface colours as the rest of the project. */
+.card .taskMeta { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,158px),1fr)); gap:10px }
+.taskMeta label,.taskMeta .input { min-width:0; width:100%; max-width:100% }
+.taskMeta input[type=date] { min-height:54px; color:var(--ink); font-size:16px; padding-inline:14px }
+.taskReason,.taskNote { margin-top:16px; border-radius:20px; background:var(--surface); padding:0 16px; overflow-wrap:anywhere }
+.taskReason summary,.taskNote summary,.taskAttachment summary { cursor:pointer; font-weight:650; line-height:1.4; padding-block:14px; overflow-wrap:anywhere }
+.taskReason[open],.taskNote[open] { padding-bottom:16px }
+.taskReason p + p { margin-top:10px }
+.card .linked:has(.taskNote) { display:flex; align-items:flex-start; gap:4px }
+.taskNote { margin:0; min-width:0; flex:1 }
+.taskNote summary .icon { vertical-align:middle; margin-right:8px }
+.taskNoteText { overflow:auto; max-height:48dvh; margin-bottom:12px }
+.taskNote > a { display:inline-block; padding-block:8px; font-size:14px }
+.taskComposer .taskAttachment > summary::after { flex-shrink:0 }
+.taskMaterials:empty { display:none }
+.taskMaterials .row { align-items:center; padding:0 8px; gap:8px }
+.taskMaterials strong { flex:1; overflow-wrap:anywhere; min-width:0 }
+.taskDate { position:relative; display:block; min-width:0 }
+.taskDate > span { position:absolute; left:14px; top:50%; transform:translateY(-50%); pointer-events:none; color:var(--ink); font-size:16px }
+.taskDate:focus-within > span { display:none }
+.taskDate > span + input:not(:focus) { color:transparent }

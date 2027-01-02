@@ -220,7 +220,7 @@ export const endpoints = {
   [`GET ${P}/graph`]: { summary: 'Объекты, связи и ID источников ответов для графа проекта',
     response: z.object({ items: z.array(z.object({ id, type: z.string(), title, links: z.array(link), sources: z.array(id) })) }) },
   [`GET ${P}/objects/{id}`]: { summary: 'Карточка целиком', response: objectDto },
-  [`POST ${P}/mutations`]: { summary: 'Пакет независимых изменений', body: z.strictObject({ operations }), response: mutationResults },
+  [`POST ${P}/mutations`]: { summary: 'Пакет изменений. С локальными ссылками $1, $2 на предыдущие create — одна транзакция, иначе изменения независимы.', body: z.strictObject({ operations }), response: mutationResults },
   [`POST ${P}/sync`]: { summary: 'Изменения с курсора', body: z.strictObject({ cursor, filters: filters.optional(), limit: limit.optional() }), response: syncResponse },
   [`GET ${P}/activity`]: { summary: 'История, новые события сверху', query: z.strictObject({ cursor: cursor.optional(), objectId: id.optional(), limit: limit.optional() }),
     response: z.object({ items: z.array(activityItem), nextCursor: z.string().nullable() }) },

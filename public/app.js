@@ -274,6 +274,24 @@ async function schema(p, type) {
 }
 const person = (p, id) => p.members.find((m) => m.memberId === id);
 const typeLabel = (p, type) => p.manifest?.types.find((t) => t.type === type)?.label ?? type;
+// A lost response can be retried with the same pair of request IDs.
+async function withNote(p, op, note, requestId) {
+  const { results } = await call(p, 'POST', `/projects/${p.id}/mutations`, { operations: [
+    { requestId: requestId + '-note', op: 'create', object: { type: 'note', ...note } },
+    { requestId, ...op },
+  ] });
+  const failure = results.find(r => !r.ok && r.error.code !== 'BATCH_ABORTED') ?? results.find(r => !r.ok);
+  if (failure) throw new ApiError(failure.status, failure.error);
+  return results[1];
+}
+
+function noteInputs(values = {}) {
+  const title = h('input', { class: 'input', placeholder: 'Название заметки', 'aria-label': 'Название заметки', maxlength: 300, value: values.title ?? '' });
+  const body = h('textarea', { class: 'input', placeholder: 'Текст заметки', 'aria-label': 'Текст заметки', rows: 4, maxlength: 200000, value: values.body ?? '' });
+  return { title, body, read: () => ({ title: title.value, body: body.value }),
+    object: fallback => ({ title: title.value.trim() || fallback.slice(0,300), fields: {body: body.value} }) };
+}
+
 async function mutate(p, op, requestId = newId()) {
   const {
     results: [r],
@@ -1648,6 +1666,89 @@ function showGraph(p, initialId, depth) {
   draw();
 }
 
+function chooseMaterial(p, linked, task, attach) {
+  const input = h('input', {
+    type: 'search',
+    'aria-label': task ? 'Найти контекст задачи' : 'Найти материал',
+    maxlength: 1000,
+    required: true,
+  });
+  const results = h('div', { 'aria-live': 'polite' }),
+    error = h('p', { class: 'error', role: 'alert' });
+  const search = h('button', { type: 'submit', class: 'btn' }, 'Найти');
+  let active = true;
+  const form = h(
+    'form',
+    {
+      class: 'form',
+      onsubmit: (e) => {
+        e.preventDefault();
+        const text = input.value.trim();
+        if (!text) return;
+        error.textContent = '';
+        busy(
+          search,
+          async () => {
+            results.replaceChildren(skeleton(2));
+            const found = await call(p, 'POST', '/query', { mode: 'search', projectId: p.id, text, limit: 10 });
+            if (!active) return;
+            const items = found.items.filter((item) => !linked.has(item.id));
+            results.replaceChildren(
+              items.length
+                ? h(
+                    'ul',
+                    { class: 'list' },
+                    items.map((item) =>
+                      h(
+                        'li',
+                        {},
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            class: 'row',
+                            onclick: (e) =>
+                              busy(
+                                e.currentTarget,
+                                async () => {
+                                  await attach(item);
+                                  if (active) await back();
+                                },
+                                (failure) => {
+                                  error.textContent = failure.message;
+                                },
+                              ),
+                          },
+                          icon(item.type),
+                          h('div', {}, h('strong', {}, item.title), h('p', {}, typeLabel(p, item.type))),
+                        ),
+                      ),
+                    ),
+                  )
+                : notice('Ничего не найдено'),
+            );
+          },
+          (failure) => {
+            results.replaceChildren();
+            error.textContent = failure.message;
+          },
+        );
+      },
+    },
+    h('label', {}, 'Заметка, файл или другой объект проекта', input),
+    search,
+    error,
+    results,
+  );
+  sheet(task ? 'Прикрепить материал' : 'Связать с контекстом', form, {
+    first: input,
+    project: p,
+    onClose: () => {
+      active = false;
+    },
+  });
+}
+
 function openObject(p, id, depth) {
   const body = h('article', { class: 'column card' }, skeleton(4)),
     kind = heading('Карточка', 'p'),
@@ -1742,94 +1843,60 @@ function openObject(p, id, depth) {
           ),
         ),
       ),
-      h('label', {}, who.label, select),
+      h('div', {class:'taskMeta'}, h('label', {}, who.label, select),
+        def.fields.dueDate && h('label', {}, def.fields.dueDate.label,
+          h('span', {class:'taskDate'},
+            !o.fields.dueDate && h('span',{'aria-hidden':true},'Без срока'),
+            h('input', {class:'input',type:'date',value:o.fields.dueDate ?? '',
+              onchange:e=>save({dueDate:e.currentTarget.value || null},e.currentTarget,error)})))),
       error,
     );
   }
+  function newNote() {
+    const note = noteInputs(), key = keyer(), version = o.version;
+    const error = h('p', {class:'error',role:'alert'});
+    const submit = h('button', {class:'btn main'}, 'Добавить заметку');
+    const form = h('form', { class:'form', onsubmit: e => {
+      e.preventDefault();
+      if (!note.body.value.trim()) { note.body.focus(); return; }
+      const object = note.object(o.title);
+      busy(submit, async () => {
+        await withNote(p, {op:'link',objectId:id,baseVersion:version,relation:'about',toId:'$1'}, object, key(object));
+        await back();
+        await show();
+        pull(p);
+      }, e => { error.textContent = e.message; });
+    }}, note.title, note.body, error, submit);
+    sheet('Новая заметка', form, {project:p, first:note.title});
+  }
+
+  function inlineNote(link) {
+    const content = h('div', {class:'taskNoteText'});
+    const box = h('details', {class:'taskNote'}, h('summary', {}, icon('note'), link.title),
+      content, h('a',{href:`#/p/${p.id}/o/${link.id}`,onclick:go(()=>openObject(p,link.id))},'Открыть заметку'));
+    let loading = false;
+    async function read() {
+      if (loading || !box.open) return;
+      loading = true;
+      content.replaceChildren(skeleton(1));
+      try {
+        const note = await call(p, 'GET', `/projects/${p.id}/objects/${link.id}`);
+        content.replaceChildren(markdown(note.fields.body || note.fields.summary || 'Нет текста'));
+      } catch (e) { content.replaceChildren(failure(e,read)); }
+      finally { loading = false; }
+    }
+    box.addEventListener('toggle', read);
+    return box;
+  }
+
   function linkContext() {
     const relation = o.type === 'task' ? 'about' : 'context';
-    const input = h('input', {
-      type: 'search',
-      'aria-label': o.type === 'task' ? 'Найти контекст задачи' : 'Найти материал',
-      maxlength: 1000,
-      required: true,
-    });
-    const results = h('div', { 'aria-live': 'polite' }),
-      error = h('p', { class: 'error', role: 'alert' });
-    const search = h('button', { type: 'submit', class: 'btn' }, 'Найти');
-    let active = true;
-    const form = h(
-      'form',
-      {
-        class: 'form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          const text = input.value.trim();
-          if (!text) return;
-          error.textContent = '';
-          busy(
-            search,
-            async () => {
-              results.replaceChildren(skeleton(2));
-              const found = await call(p, 'POST', '/query', { mode: 'search', projectId: p.id, text, limit: 10 });
-              if (!active) return;
-              const linked = new Set(o.links.filter((link) => link.relation === relation).map((link) => link.toId));
-              const items = found.items.filter((item) => item.id !== id && !linked.has(item.id));
-              results.replaceChildren(
-                items.length
-                  ? h(
-                      'ul',
-                      { class: 'list' },
-                      items.map((item) =>
-                        h(
-                          'li',
-                          {},
-                          h(
-                            'button',
-                            {
-                              type: 'button',
-                              class: 'row',
-                              onclick: (e) =>
-                                busy(
-                                  e.currentTarget,
-                                  async () => {
-                                    await mutate(p, { op: 'link', objectId: id, baseVersion: o.version, relation, toId: item.id });
-                                    if (active) await back();
-                                    await show();
-                                    pull(p);
-                                  },
-                                  (failure) => {
-                                    error.textContent = failure.message;
-                                  },
-                                ),
-                            },
-                            icon(item.type),
-                            h('div', {}, h('strong', {}, item.title), h('p', {}, typeLabel(p, item.type))),
-                          ),
-                        ),
-                      ),
-                    )
-                  : notice('Подходящего контекста нет'),
-              );
-            },
-            (failure) => {
-              results.replaceChildren();
-              error.textContent = failure.message;
-            },
-          );
-        },
-      },
-      h('label', {}, 'Заметка, файл или другой объект проекта', input),
-      search,
-      error,
-      results,
-    );
-    sheet('Связать с контекстом', form, {
-      first: input,
-      project: p,
-      onClose: () => {
-        active = false;
-      },
+    const linked = new Set(o.links.filter(l => l.relation === relation).map(l => l.toId));
+    linked.add(id);
+    chooseMaterial(p, linked, o.type === 'task', async item => {
+      await mutate(p, { op: 'link', objectId: id, baseVersion: o.version, relation, toId: item.id });
+      await show();
+      pull(p);
     });
   }
   function handoff() {
@@ -1878,7 +1945,7 @@ function openObject(p, id, depth) {
   }
   function paint() {
     const isTask = o.type === 'task',
-      skip = isTask ? ['status', 'assigneeId'] : o.file ? ['mime', 'size'] : [];
+      skip = isTask ? ['status', 'assigneeId', 'dueDate'] : o.file ? ['mime', 'size'] : [];
     const groups = Object.create(null);
     const report = isTask && o.fields.description === 'Инфобот · RAG' && readAnswer(o.fields);
     const extra = nodePanel(p).controls(o);
@@ -1900,7 +1967,7 @@ function openObject(p, id, depth) {
           pull(p);
         }),
       );
-    for (const l of o.links) (groups[def.relations[l.relation]?.label ?? l.relation] ??= []).push({ id: l.toId, ...l });
+    for (const l of o.links) (groups[isTask && l.relation === 'about' ? 'Материалы' : def.relations[l.relation]?.label ?? l.relation] ??= []).push({ id: l.toId, ...l });
     for (const l of o.incoming) (groups[PLURAL[l.type] ?? typeLabel(p, l.type)] ??= []).push({ id: l.fromId, ...l });
     const name = (el) => el.getAttribute('aria-label') ?? el.getAttribute('href') ?? el.textContent,
       focus = body.contains(document.activeElement) && name(document.activeElement);
@@ -1910,23 +1977,22 @@ function openObject(p, id, depth) {
       isTask ? quick() : '',
       report ? h('section',{class:'answer-card'},h('h2',{},'Ответ Инфобота'),h('p',{class:'text'},report.answer),
         evidence(report,target=>openObject(p,target),o.title)) : '',
-      ...(['task','note'].includes(o.type) && (o.fields.contextTail || o.fields.planConfidence) ?
-        [h('details',{},h('summary',{},'Контекст и основания'),
-          ...['contextTail','planConfidence','planBasis'].filter(k=>def.fields[k] && o.fields[k]).map(k=>
-            h('section',{},h('h2',{},def.fields[k].label),value(p,def.fields[k],o.fields[k]))))] : []),
       ...Object.entries(def.fields)
         .filter(([k]) => !(['task','note'].includes(o.type) && ['contextTail','planConfidence','planBasis'].includes(k)) && !skip.includes(k) && o.fields[k] !== undefined && o.fields[k] !== null && o.fields[k] !== '')
         .map(([k, f]) => h('section', {}, o.type === 'note' && k === 'body' ? null : h('h2', {}, f.label), value(p, f, o.fields[k]))),
+      ['task','note'].includes(o.type) && (o.fields.contextTail || o.fields.planBasis) ?
+        h('details',{class:'taskReason'},h('summary',{}, isTask ? 'Почему это важно' : 'Предыстория'),
+          ...[o.fields.contextTail,o.fields.planBasis].filter(Boolean).map(text=>h('p',{class:'text'},text))) : '',
       o.file ? filePart(p, o, pages, () => alive) : '',
       !(isTask || def.relations.context || extra.length) ? '' :
         h(
           'div',
           { class: 'actions' },
-          extra,
+          !isTask && extra,
           !editBtn.hidden &&
             (def.relations.about || def.relations.context) &&
-            h('button', { type: 'button', class: 'btn', onclick: linkContext }, 'Связать с контекстом'),
-          isTask && h('button', { type: 'button', class: 'btn', onclick: handoff }, 'Передать задачу'),
+            h('button', { type: 'button', class: 'btn', onclick: linkContext }, isTask ? 'Прикрепить материал' : 'Связать с контекстом'),
+          isTask && !editBtn.hidden && def.relations.about && h('button',{type:'button',class:'btn',onclick:newNote},'Добавить заметку'),
         ),
       ...Object.entries(groups).map(([label, items]) =>
         h(
@@ -1940,7 +2006,7 @@ function openObject(p, id, depth) {
               h(
                 'li',
                 { class: 'linked' },
-                h(
+                isTask && l.type === 'note' && l.relation === 'about' && l.toId ? inlineNote(l) : h(
                   'a',
                   { class: 'row', href: `#/p/${p.id}/o/${l.id}`, onclick: go(() => openObject(p, l.id)) },
                   icon(l.type),
@@ -1963,6 +2029,8 @@ function openObject(p, id, depth) {
         h(
           'div',
           { class: 'actions' },
+          isTask && h('button', { type: 'button', class: 'btn', onclick: handoff }, 'Передать задачу'),
+          isTask && extra,
           h('button', { type: 'button', class: 'btn', onclick: () => activity(p, o) }, icon('history'), 'История'),
           h('button', { type: 'button', class: 'btn', onclick: () => showGraph(p, id) }, icon('graph'), 'Граф знаний'),
           !editBtn.hidden &&
@@ -2173,6 +2241,8 @@ async function edit(p, type, o, def, initial = {}, sourceId) {
     base = { title: o?.title ?? '', ...(o?.fields ?? {}) },
     controls = {},
     disputes = {};
+  const note = !o && type === 'task' && def.relations.about ? noteInputs(draft?.note) : null;
+  const materials = note ? [...(draft?.materials ?? [])] : [];
   let version = draft?.version ?? o?.version;
   const requestKey = keyer();
   const fields = { title: { type: 'text', label: 'Название', required: true }, ...def.fields },
@@ -2245,7 +2315,7 @@ async function edit(p, type, o, def, initial = {}, sourceId) {
     'form',
     {
       class: quick ? 'form' : 'form column',
-      oninput: () => sessionStorage.setItem(key, JSON.stringify({ version, values: changed() })),
+      oninput: () => sessionStorage.setItem(key, JSON.stringify({ version, values: changed(), note: note?.read(), materials })),
       onsubmit: (e) => {
         e.preventDefault();
         busy(submit, send, failed);
@@ -2299,7 +2369,18 @@ async function edit(p, type, o, def, initial = {}, sourceId) {
           op: 'create',
           object: { type, title: title ?? '', ...(sourceId ? {links:[{relation:'context',toId:sourceId}]} : {}), fields: Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null)) },
         };
-    const r = await mutate(p, op, requestKey(op));
+    const attached = note && (note.title.value.trim() || note.body.value.trim());
+    if (attached && !note.body.value.trim()) {
+      note.body.closest('details').open = true;
+      note.body.focus();
+      error.textContent = 'Заполните текст заметки или уберите её название.';
+      return;
+    }
+    if (materials.length) op.object.links = materials.map(item => ({relation:'about',toId:item.id}));
+    if (attached) op.object.links = [...(op.object.links ?? []), {relation:'about',toId:'$1'}];
+    const r = attached
+      ? await withNote(p, op, note.object(op.object.title), requestKey([op,note.read()]))
+      : await mutate(p, op, requestKey(op));
     sessionStorage.removeItem(key);
     await back();
     toast('Сохранено');
@@ -2363,7 +2444,41 @@ async function edit(p, type, o, def, initial = {}, sourceId) {
         if (draft && k in draft.values && (!mobileTask || draft.values[k] !== fields[k].default)) extra.open = true;
       }
     }
-    if (group.childElementCount) form.insertBefore(extra, error);
+    if (note) {
+      const list = h('div',{class:'taskMaterials'});
+      const refresh = () => {
+        list.replaceChildren(...materials.map(item=>h('div',{class:'row'},icon(item.type),
+          h('strong',{},item.title),iconButton('close','Убрать '+item.title,()=>{
+            materials.splice(materials.indexOf(item),1);
+            refresh();
+            form.dispatchEvent(new Event('input'));
+          }))));
+      };
+      refresh();
+      const add = h('button',{type:'button',class:'btn quiet',onclick:()=>{
+        chooseMaterial(p,new Set(materials.map(item=>item.id)),true,item=>{
+          materials.push({id:item.id,title:item.title,type:item.type});
+          refresh();
+          form.dispatchEvent(new Event('input'));
+        });
+      }},'Прикрепить материал');
+      const hasDraft = draft?.note?.title || draft?.note?.body;
+      const title = h('summary', {}, 'Добавить заметку');
+      const update = () => { title.textContent = note.title.value.trim() || (note.body.value.trim() ? 'Заметка к задаче' : 'Добавить заметку'); };
+      const clear = h('button',{type:'button',class:'btn quiet',onclick:()=>{
+        note.title.value = note.body.value = '';
+        panel.open = false;
+        note.body.dispatchEvent(new Event('input',{bubbles:true}));
+        title.focus();
+      }},'Убрать заметку');
+      const panel = h('details',{class:'creation-details taskAttachment',open:!!hasDraft,oninput:update},
+        title,h('div',{class:'form'},note.title,note.body,clear));
+      update();
+      form.insertBefore(panel,error);
+      form.insertBefore(list,error);
+      form.insertBefore(add,error);
+    }
+    if (group.childElementCount) form.insertBefore(extra, note ? form.querySelector('.taskAttachment') : error);
     form.addEventListener('invalid', e => {
       if (extra.contains(e.target)) extra.open = true;
     }, true);

@@ -282,3 +282,22 @@ test('AX: upgrade existing task and wiki schemas once, preserving custom fields'
     assert.equal(!!schema.fields.planConfidence,type==='task');
   }
 });
+
+test('Локальные ссылки связывают заметку и задачи атомарно, повтор не создаёт копий', async () => {
+  const note = { requestId: randomUUID(), op: 'create', object: { type: 'note', title: 'Бриф', fields: { body: 'А'.repeat(600) } } };
+  const task = { requestId: randomUUID(), op: 'create', object: { type: 'task', title: 'Питч', links: [{ relation: 'about', toId: '$1' }] } };
+  const broken = await t.mutate(t.anna, note, { ...task, object: { ...task.object, links: [{ relation: 'about', toId: '$2' }] } });
+  assert.deepEqual(broken.map(r => !r.ok && r.error.code), ['BATCH_ABORTED', 'INVALID_REFERENCE']);
+  assert.equal((await t.db.query('select 1 from requests where request_id=$1', [note.requestId])).length, 0);
+  const batch = [note, task, { ...task, requestId: randomUUID(), object: { ...task.object, title: 'Слайды', links: [{relation:'about',toId:'$2'}] } }];
+  const result = await t.mutate(t.anna, ...batch);
+  assert.deepEqual(await t.mutate(t.anna, ...batch), result);
+  const [n, a, b] = result;
+  assert.ok(n.ok && a.ok && b.ok, JSON.stringify(result));
+  const path = [n.objectId, a.objectId, b.objectId];
+  assert.deepEqual((await t.graph.breadcrumbs(t.boris, t.projectId, path)).map(o => o.id), path);
+  await assert.rejects(t.graph.breadcrumbs(t.boris, t.projectId, [n.objectId, b.objectId]));
+  await assert.rejects(t.graph.notePreviews(t.stranger, t.projectId, a.objectId));
+  assert.deepEqual(await t.graph.notePreviews(t.anna, t.projectId, a.objectId), [{id:n.objectId, version:1, excerpt:'А'.repeat(480)}]);
+  assert.equal((await t.graph.get(t.anna,t.projectId,a.objectId)).links[0].toId,n.objectId);
+});

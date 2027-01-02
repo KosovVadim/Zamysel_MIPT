@@ -166,7 +166,7 @@ describe('интерфейс', { concurrency: 4 }, () => {
       try {
         const entry = await task(w, 'Провести первую встречу');
         await page.goto(`/#/p/${w.demo.projectId}/o/${entry.id}`);
-        await page.click('button:has-text("Связать с контекстом")');
+        await page.click('button:has-text("Прикрепить материал")');
         await page.fill('[aria-label="Найти контекст задачи"]', 'Мария Орлова');
         await page.click('[role=dialog] button:has-text("Найти")');
         await page.click('[role=dialog] button:has-text("Мария Орлова")');
@@ -260,9 +260,9 @@ describe('интерфейс', { concurrency: 4 }, () => {
 
       await back(page); await page.click('.toolbar button'); await page.fill('.taskComposer [name=title]', 'Созвон с лабораторией');
       assert.equal(await page.locator('.taskComposer .input:visible').count(), 1);
-      await page.click('.taskComposer summary');
+      await page.click('.taskComposer .creation-details:not(.taskAttachment) > summary');
       await page.waitForSelector('.taskComposer [name=dueDate]');
-      await page.click('.taskComposer summary');
+      await page.click('.taskComposer .creation-details:not(.taskAttachment) > summary');
       await page.evaluate(() => { document.getElementById('toast')!.textContent = ''; }); // уведомление о прошлом, настоящем сохранении
       let lost = false; await page.route('**/mutations', async r => { if (lost) return r.continue(); lost = true; await r.fetch(); await r.abort(); }); // сервер сохранил, ответ потерян
       await page.click('button:has-text("Создать")'); await page.waitForSelector('.form .error:has-text("Нет связи")'); assert.doesNotMatch(await page.textContent('#toast') ?? '', /Сохранено/);
@@ -601,4 +601,59 @@ test('Desktop invitation, MCP picker and direct pairing', async () => {
     await agent.close();
     await anna.context.close();
   } finally {await w.stop();}
+});
+
+test('Заметка внутри задачи на телефоне', async t => {
+  const w = await world();
+  t.after(w.stop);
+  const {page,context,errors} = await phone(w,'anna');
+  t.after(()=>context.close());
+  await openProject(page);
+  await view(page,'Задачи');
+  await page.click('.toolbar button');
+  await page.fill('.taskComposer [name=title]','Подготовить выступление');
+  await page.click('.taskComposer button:text-is("Прикрепить материал")');
+  await page.fill('[aria-label="Найти контекст задачи"]','Мария Орлова');
+  await page.click('.sheet button:text-is("Найти")');
+  await page.click('.sheet button:has-text("Мария Орлова")');
+  await page.waitForSelector('.taskMaterials strong:has-text("Мария Орлова")');
+  await page.click('.taskAttachment summary');
+  await page.fill('[aria-label="Название заметки"]','Требования жюри');
+  await page.fill('[aria-label="Текст заметки"]','На выступление **три минуты**.');
+  await page.click('.taskComposer button:has-text("Создать задачу")');
+  await page.click('.taskNote summary:has-text("Требования жюри")');
+  await page.waitForSelector('.taskNoteText:has-text("три минуты")');
+  await page.waitForSelector('.card a:has-text("Мария Орлова")');
+  await page.click('.card button:text-is("Добавить заметку")');
+  await page.fill('[aria-label="Название заметки"]','Формат');
+  await page.fill('[aria-label="Текст заметки"]','Только PDF');
+  await page.click('.sheet button:text-is("Добавить заметку")');
+  await page.waitForSelector('.taskNote summary:has-text("Формат")');
+  assert.equal(await page.locator('.taskNote').count(),2);
+  assert.doesNotMatch(await page.innerText('.card'),/undefined|contextTail|planConfidence/);
+  await page.fill('.taskDate input','2027-03-04');
+  await page.waitForSelector('.taskDate:not(:has(span)) input');
+  await sound(page,'карточка с материалами');
+  assert.deepEqual(errors,[]);
+});
+
+test('Задача с заметкой на десктопе', async t => {
+  const w = await world();
+  t.after(w.stop);
+  const {page,context,errors} = await phone(w,'anna',1280,850);
+  t.after(()=>context.close());
+  await page.click('.hub .projectList button:has-text("ОСП МФТИ")');
+  await page.waitForSelector('.room .segments');
+  await page.keyboard.press('c');
+  await page.fill('.sheet [name=title]','Проверить сценарий');
+  await page.fill('.sheet [name=description]','Тест перед защитой');
+  await page.click('.taskAttachment summary');
+  await page.fill('[aria-label="Текст заметки"]','Проверить демонстрацию');
+  await page.click('.sheet button:text-is("Создать задачу")');
+  await page.waitForSelector('.taskAttachment',{state:'detached'});
+  const entry=await task(w,'Проверить сценарий');
+  await page.goto(`/#/p/${w.demo.projectId}/o/${entry.id}`);
+  await page.click('.taskNote summary');
+  await page.waitForSelector('.taskNoteText:has-text("Проверить демонстрацию")');
+  assert.deepEqual(errors,[]);
 });

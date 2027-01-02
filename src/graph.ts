@@ -111,6 +111,33 @@ export class Graph {
     return { items };
   }
 
+  // A traversal is local to the reader. Never infer a global parent from an arbitrary edge.
+  async breadcrumbs(ctx: Ctx, projectId: string, path: string[]) {
+    await requireMember(this.db, ctx, projectId);
+    const route = path.map(id => uuid(id).toLowerCase());
+    if (new Set(route).size !== route.length || route.length > 6)
+      throw new Fault(422, 'INVALID_PATH', 'Уберите повторяющиеся узлы или сократите путь.');
+    const rows = await this.db.query<{ id: string; title: string }>(`
+      select o.id, o.title from unnest($2::uuid[]) with ordinality as step(id,n)
+      join objects o on o.id=step.id and o.project_id=$1 and o.deleted_at is null
+      where step.n=1 or exists (select 1 from edges e where e.project_id=$1 and
+        ((e.from_id=o.id and e.to_id=($2::uuid[])[step.n::int-1]) or
+         (e.to_id=o.id and e.from_id=($2::uuid[])[step.n::int-1])))
+      order by step.n`, [projectId, route]);
+    if (rows.length !== route.length) throw notFound('Путь недоступен или устарел.');
+    return rows;
+  }
+
+  async notePreviews(ctx: Ctx, projectId: string, id: string) {
+    await requireMember(this.db, ctx, projectId);
+    return this.db.query<{ id: string; version: number; excerpt: string }>(`
+      select n.id, n.version, left(coalesce(nullif(n.fields->>'summary',''),n.fields->>'body',''),480) as excerpt
+      from edges e join objects n on n.id=e.to_id and n.project_id=e.project_id
+      join objects t on t.id=e.from_id and t.project_id=e.project_id
+      where e.project_id=$1 and t.id=$2 and t.deleted_at is null and e.relation='about'
+        and n.type='note' and n.deleted_at is null order by n.title,n.id limit 5`, [projectId, uuid(id)]);
+  }
+
   async get(ctx: Ctx, projectId: string, id: string) {
     await requireMember(this.db, ctx, projectId);
     const [o] = await this.db.query<Row>('select * from objects where id = $1 and project_id = $2 and deleted_at is null', [uuid(id), projectId]);
@@ -171,6 +198,42 @@ export class Graph {
 
   async mutate(ctx: Ctx, projectId: string, ops: Operation[], traceId: string, authorize?: (tx: Sql, me: Member) => Promise<void>): Promise<{ results: (OpResult | OpFailure)[] }> {
     await requireMember(this.db, ctx, projectId);
+    // Local references are 1-based positions, scoped to this request. Resolve before
+    // hashing so retries use the persisted UUID, never the position as an identity.
+    const targets = (op: Operation) => op.op === 'create' ? (op.object.links ?? []).map(l => l.toId)
+      : op.op === 'link' ? [op.objectId, op.toId] : [];
+    if (ops.some(op => targets(op).some(id => id.startsWith('$')))) {
+      let index = 0;
+      try {
+        const results = await this.atomic(ctx, projectId, async once => {
+          const done: OpResult[] = [];
+          const resolve = (id: string) => {
+            if (!id.startsWith('$')) return id;
+            const pos = Number(id.slice(1)) - 1;
+            if (!/^\$[1-9]\d*$/.test(id) || pos >= done.length || ops[pos]?.op !== 'create')
+              throw new Fault(422, 'INVALID_REFERENCE', 'Укажите номер предыдущей операции create, начиная с $1.', { reference: id });
+            return done[pos].objectId;
+          };
+          for (const op of ops) {
+            index = done.length;
+            const resolved = op.op === 'create' && op.object.links
+              ? { ...op, object: { ...op.object, links: op.object.links.map(l => ({ ...l, toId: resolve(l.toId) })) } }
+              : op.op === 'link' ? { ...op, objectId: resolve(op.objectId), toId: resolve(op.toId) } : op;
+            done.push(await once(resolved));
+          }
+          return done;
+        }, authorize);
+        return { results };
+      } catch (e) {
+        if (!(e instanceof Fault)) console.error({ traceId, index, error: (e as Error).message });
+        const cause = e instanceof Fault ? e : new Fault(500, 'INTERNAL', 'Повторите пакет с прежними requestId.');
+        const results = ops.map((op, i): OpFailure => {
+          const f = i === index ? cause : new Fault(409, 'BATCH_ABORTED', 'Пакет отменён. Проверьте операцию ' + (index + 1) + '.', { failedIndex: index + 1 });
+          return { requestId: op.requestId, ok: false, status: f.status, error: { code: f.code, message: f.message, traceId, details: f.details } };
+        });
+        return { results };
+      }
+    }
     const results: (OpResult | OpFailure)[] = [];
     for (const op of ops) {
       try { results.push(await write(this.db, ctx, projectId, async (tx, me) => {

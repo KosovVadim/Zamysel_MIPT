@@ -103,9 +103,12 @@ export function projectTools(app:App, ctx:Ctx, audience:Audience) {
       run:['extendedRead','статус и результаты совместной работы по id запуска'],
       context:['extendedRead','материалы ноды по id'],
       history:['read','история проекта или объекта по id']
-    }), projectId: projectId.optional(), id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
+    }), projectId: projectId.optional(), via: z.array(z.uuid()).min(1).max(5).optional().describe('get: путь к объекту по связям, от общего к частному, без самого объекта.'),
+      previewNotes: z.boolean().optional().describe('get: включить начало до пяти связанных заметок.'),
+      id: z.string().max(64).optional(), type: z.string().max(60).optional() }),
   }, async a => {
-    const { id, type, mode, ...q } = a;
+    const { id, type, mode, via, previewNotes, ...q } = a;
+    if (mode !== 'get' && (via || previewNotes !== undefined)) throw new Fault(422, 'VALIDATION', 'via и previewNotes доступны в режиме get.');
     if (q.budget !== undefined && mode !== 'context')
       throw new Fault(422, 'VALIDATION', 'Лимит символов доступен только для контекста ноды.', { path: 'budget' });
     if (mode === 'graph') return {data:await graph.map(ctx,need(a.projectId,'projectId',mode)),text:'Граф проекта.'};
@@ -124,14 +127,19 @@ export function projectTools(app:App, ctx:Ctx, audience:Audience) {
       return { data, text: `Записей: ${data.items.length}${data.nextCursor ? ', есть ещё' : ''}.` };
     }
     if (mode === 'history') { const data = await graph.activity(ctx, need(a.projectId, 'projectId', mode), a.cursor, id, a.limit); return { data, text: `Событий: ${data.items.length}${data.nextCursor ? ', есть ещё' : ''}.` }; }
-    if (mode === 'get') { const data = await graph.get(ctx, need(a.projectId, 'projectId', mode), need(id, 'id', mode)); return { data, text: `«${data.title}», версия ${data.version}.${data.sources.filter(s => s.status === 'unverified').map(s => ` Источник «${s.source}» сейчас недоступен; последняя успешная проверка: ${s.checkedAt.slice(0, 10)}.`).join('')}` }; }
+    if (mode === 'get') {
+      const item = await graph.get(ctx, need(a.projectId, 'projectId', mode), need(id, 'id', mode));
+      const data = { ...item,
+        ...(via ? { breadcrumbs: await graph.breadcrumbs(ctx, item.projectId, [...via, item.id]) } : {}),
+        ...(previewNotes ? { notes: await graph.notePreviews(ctx, item.projectId, item.id) } : {}) };
+      return { data, text: `«${data.title}», версия ${data.version}.${data.sources.filter(s => s.status === 'unverified').map(s => ` Источник «${s.source}» сейчас недоступен; последняя успешная проверка: ${s.checkedAt.slice(0, 10)}.`).join('')}` }; }
     if (mode === 'schema') { const data = await graph.schema(ctx, need(a.projectId, 'projectId', mode), need(type, 'type', mode)); return { data, text: `Тип «${data.label}».` }; }
     const data = mode === 'search' ? await search.search(ctx, { ...q, mode }) : await graph.list(ctx, { ...q, mode });
     return { data, text: !data.items.length ? 'Ничего не найдено.' : 'weak' in data && data.weak ? 'Есть только слабые совпадения: скорее всего, ответа в проекте нет. Не выдавай их за ответ.' : `Найдено: ${data.items.length}${data.nextCursor ? ', есть ещё' : ''}.` };
   });
   define({ name:'mutate', permission:'write',
     title: 'Изменить', annotations: { ...edit, destructiveHint: true },
-    description: `Пакет из 1–${LIMITS.batch} независимых изменений, каждое в своей транзакции. create — новый объект со связями (внешняя запись — с sources[].externalId, повтор её обновит); patch — только изменённые поля, null очищает; поле типа member принимает memberId из members list, поле типа date — ГГГГ-ММ-ДД; link/unlink — связь (context для материалов ноды); dispatch — назначить задачу ноде (nodeId, auto или null); work — взять или завершить назначенную задачу (nodeId, status, result); delete — только по прямому поручению; source_check — итог проверки источника. baseVersion — версия, которую последней видел пользователь: по ней сервер находит чужие правки. Результат есть по каждой операции. VERSION_CONFLICT: реши спор и повтори с новой baseVersion и новым requestId. Если ответ потерялся, повтори с тем же requestId.`,
+    description: `Пакет из 1–${LIMITS.batch} изменений. В create.object.links[].toId и link.objectId/toId можно указать $1, $2 … (номер более ранней операции create в этом пакете, счёт с 1). С такими ссылками весь пакет атомарный, иначе операции независимы. Для новой заметки и задачи создай note первой, затем task со всеми известными полями и links:[{relation:"about",toId:"$1"}]. create — новый объект со связями (внешняя запись — с sources[].externalId, повтор её обновит); patch — только изменённые поля, null очищает; поле типа member принимает memberId из members list, поле типа date — ГГГГ-ММ-ДД; link/unlink — связь (context для материалов ноды); dispatch — назначить задачу ноде (nodeId, auto или null); work — взять или завершить назначенную задачу (nodeId, status, result); delete — только по прямому поручению; source_check — итог проверки источника. baseVersion — версия, которую последней видел пользователь: по ней сервер находит чужие правки. Результат есть по каждой операции. VERSION_CONFLICT: реши спор и повтори с новой baseVersion и новым requestId. Если ответ потерялся, повтори с тем же requestId.`,
     inputSchema: z.strictObject({ projectId, operations }),
   }, async (a,traceId) => {
     const data = await graph.mutate(ctx, a.projectId, a.operations, traceId), failed = data.results.filter(r => !r.ok);

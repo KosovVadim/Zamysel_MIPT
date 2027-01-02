@@ -46,6 +46,16 @@ test('shared tools: project pinning, role, transport and MCP/JSON/HTML parity',a
   const rpc=await mcp.get('query')!.execute({...args,projectId:w.projectId},'trace');
   assert.deepEqual(await ok(invoke('query',args)),JSON.parse(JSON.stringify(rpc.data)));
 
+  const graphBatch=await ok(invoke('mutate',{operations:[
+    {op:'create',requestId:'brief',object:{type:'note',title:'Бриф',fields:{body:'Защита в пятницу'}}},
+    {op:'create',requestId:'pitch',object:{type:'task',title:'Доклад',links:[{relation:'about',toId:'$1'}]}}
+  ]}));
+  const [brief,pitch]=graphBatch.results;
+  const route={mode:'get',id:pitch.objectId,via:[brief.objectId],previewNotes:true};
+  const card=await ok(invoke('query',route));
+  assert.equal(card.notes[0].excerpt,'Защита в пятницу');
+  assert.equal(card.breadcrumbs[1].title,'Доклад');
+  assert.deepEqual(JSON.parse(JSON.stringify((await mcp.get('query')!.execute({...route,projectId:w.projectId},'trace')).data)),card);
   const device=path+'/device';
   const control=async(action:string,code?:string)=>app.fetch(new Request(origin+device,{method:'POST',
     headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({action,code})}));
